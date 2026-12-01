@@ -150,13 +150,13 @@ itself and takes none of what follows. A host that has nothing composes these.
   them, and `caret(widget, w)` in it.
   **`frame_bytes!(screen, rows, title, cursor; w, h)`** is the same frame
   written against a `Screen`, which remembers what the frames before it left
-  on each line: a line that writes the same bytes is not written, one where a
-  few cells changed is those cells written over it, and the rest are deleted
-  and written again as above - every row when more than a quarter of them
-  changed, and always on a screen of fewer than eight lines. A cell is never
-  written over where a link was or will be, since the delete is what frees
-  the link. `forget!(screen, line)` is for a line the host drew on between
-  frames, and `forget!(screen)` for after a child had the terminal.
+  on each line: a line that writes the same bytes is not written, and the
+  rest are deleted and written again as above - every row when more than a
+  quarter of them changed, and always on a screen of fewer than eight lines.
+  Never less than a line, so the terminal lays out each line it is given
+  from its first column and the delete frees its links.
+  `forget!(screen, line)` is for a line the host drew on between frames, and
+  `forget!(screen)` for after a child had the terminal.
   **`input_waiting(t)`** says whether bytes already read are waiting behind the
   event just taken; a host that skips the frame while they are draws a burst
   once, at its end, and never waits to find out.
