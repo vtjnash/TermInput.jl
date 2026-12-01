@@ -148,6 +148,15 @@ itself and takes none of what follows. A host that has nothing composes these.
   program's output. `render(widget, w)`, with no height, is a widget drawn
   that way: the box and its hint at their own height, no blank rows round
   them, and `caret(widget, w)` in it.
+  **`frame_bytes!(screen, rows, title, cursor; w, h)`** is the same frame
+  written against a `Screen`, which remembers what the frames before it left
+  on each line: a line that writes the same bytes is not written, one where a
+  few cells changed is those cells written over it, and the rest are deleted
+  and written again as above - every row when more than a quarter of them
+  changed. A cell is never written over where a link was or will be, since
+  the delete is what frees the link. `forget!(screen, line)` is for a line the
+  host drew on between frames, and `forget!(screen)` for after a child had
+  the terminal.
   **`input_waiting(t)`** says whether bytes already read are waiting behind the
   event just taken; a host that skips the frame while they are draws a burst
   once, at its end, and never waits to find out.
@@ -449,7 +458,8 @@ their hints, `submission`, `isblank`, `picked`, `answer`, `listwindow`, `listmov
 mouse, bracketed paste and the focus, rows of faces and their measuring (`rowwidth`,
 `rowfit`, `rowpad`, `rowmid`, `rowwrap`, `rowcat`, `faced`), `markdown_rows`, the key vocabulary, and what reads it from a
 terminal: the events, `readevent`, `scheme_reports`, `enter_terminal`,
-`leave_terminal`, `InputReader`, `arm!`, `frame_bytes` and `input_waiting`. A host that has a
+`leave_terminal`, `InputReader`, `arm!`, `frame_bytes`, `frame_bytes!` with its
+`Screen` and `forget!`, and `input_waiting`. A host that has a
 `KeyEvent` of its own imports what it wants by name instead of `using`.
 
 Public and not exported is the rest of the API, which is either a name a host

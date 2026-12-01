@@ -58,6 +58,10 @@ Three things about the write, none of them about what is in the frame:
     is four kilobytes on Linux, so a frame is several reads however it was
     written.
 
+[`frame_bytes!`](@ref) is the same frame written against what the last one left
+on the screen: only the lines that changed, and of those only the cells, where
+few did.
+
 **On the screen, every row is its line deleted and written again**: `\\e[M` at
 that row, which
 takes the line out and pulls the ones below it up, and `\\e[L` there, which puts
@@ -180,6 +184,234 @@ end
 so every face stays over what it was over. Never a verbatim piece, whose
 bytes are somebody else's."""
 untabbed(x::Row) = occursin('\t', x.string) ? Row(replace(x.string, '\t' => ' '), annots(x)) : x
+
+# --- what is on the screen already --------------------------------------------
+
+"""
+    Screen(; rows = 0.25, minrows = 8, cells = 0.05, mincells = 4)
+
+What the full-screen frames written so far left on the terminal, line by line,
+for [`frame_bytes!`](@ref) to write only what has changed since. Each line is
+the row drawn there and the bytes it was written as, or not known: a new
+`Screen` knows nothing, and the first frame through it is every row.
+
+The four numbers are where writing less stops paying:
+
+  * **Changed rows.** A frame that changes more than `rows` of the lines, and
+    more than `minrows`, is written whole, every row as [`frame_bytes`](@ref)
+    writes it: a scroll or a new page changes nearly every line, and a frame
+    that is mostly new is one the terminal should draw as one.
+  * **Changed cells.** A line that changes in at most `cells` of the width, or
+    in at most `mincells` columns where that is more, is written as only the
+    cells that changed; otherwise its line is deleted and written again.
+
+It is the host's to say when the terminal stopped showing what the screen
+thinks it does: [`forget!`](@ref) a line something else drew on - a cell
+written between frames - or the whole of it after a program had the terminal.
+A change of size forgets it all by itself, and so does a change of what a face
+writes, row by row: a line is patched only while its old row still writes the
+bytes it was written as.
+"""
+mutable struct Screen
+    w::Int
+    h::Int
+    bytes::Vector{Vector{UInt8}}
+    rows::Vector{Row}
+    known::BitVector
+    rowfrac::Float64
+    minrows::Int
+    cellfrac::Float64
+    mincells::Int
+end
+Screen(; rows::Real = 0.25, minrows::Int = 8, cells::Real = 0.05, mincells::Int = 4) =
+    Screen(0, 0, Vector{UInt8}[], Row[], falses(0), rows, minrows, cells, mincells)
+
+"""
+    forget!(screen)
+    forget!(screen, line)
+
+The screen, or one line of it, no longer known: the next frame writes it whole.
+For a line something other than a frame wrote on, and for the whole screen once
+a program has had the terminal (`suspend`) or a terminal may have put back
+something else (a reattach)."""
+forget!(s::Screen) = (fill!(s.known, false); s)
+forget!(s::Screen, line::Int) = (1 <= line <= length(s.known) && (s.known[line] = false); s)
+
+"The bytes `writerow` writes `r` as, with colour."
+function rowbytes(r::Row)
+    io = IOBuffer()
+    writerow(IOContext(io, :color => true), r)
+    take!(io)
+end
+
+"""
+    frame_bytes!(screen, rows, title = "", cursor = nothing; w, h = 0) -> Vector{UInt8}
+
+A full-screen frame, as [`frame_bytes`](@ref) writes one, of only what differs
+from what `screen` says is there - and `screen` then says these rows are. `w`
+is the terminal's width, `h` its height as there; the bytes must be written,
+since `screen` takes it that they were.
+
+A line whose row writes the same bytes as the last frame's is not written at
+all. One that changed is written by deleting its line and writing it again,
+as every row of `frame_bytes` is, unless only a few of its cells changed (see
+[`Screen`](@ref)): then the cursor is put at each changed run and only that
+run is written, over what is there. And when too many lines changed, it is
+every row, as `frame_bytes` would write the frame.
+
+**A cell is written over only where no link was or will be.** Deleting the
+line is what frees the markers xterm.js keeps for a link (see `frame_bytes`),
+so a run that would write a link, or over one, is the line written whole; a
+link elsewhere on the line is not written again and so leaves nothing behind.
+A line with a `verbatim` piece is somebody else's escapes, whose cells nothing
+here can see, and is never patched; nor is one wider than the screen, whose
+last column is whatever auto-wrap-off wrote there last, nor one with a
+character of no width, which has no cell of its own to compare.
+
+A run never splits a wide character on either side: it grows to the whole of
+any character it touches, in the old row and the new, and runs a few cells
+apart are one run, since putting the cursor costs about what the cells do.
+Columns past the end of the new row are written as spaces, which is what the
+deleted line would have been.
+"""
+function frame_bytes!(scr::Screen, rows::AbstractVector{<:AbstractString},
+                      title::AbstractString = "",
+                      cur::Union{Nothing,Tuple{Int,Int}} = nothing; w::Int, h::Int = 0)
+    n = max(h, length(rows))
+    if scr.w != w || scr.h != n
+        scr.w, scr.h = w, n
+        scr.bytes = [UInt8[] for _ in 1:n]
+        scr.rows = [Row("", Annot[]) for _ in 1:n]
+        scr.known = falses(n)
+    end
+    new = Row[i <= length(rows) ? row(rows[i]) : Row("", Annot[]) for i in 1:n]
+    nb = Vector{UInt8}[rowbytes(r) for r in new]
+    changed = Int[i for i in 1:n if !scr.known[i] || nb[i] != scr.bytes[i]]
+    whole = length(changed) > max(scr.minrows, floor(Int, scr.rowfrac * n))
+    limit = max(scr.mincells, floor(Int, scr.cellfrac * w))
+    io = IOBuffer()
+    cio = IOContext(io, :color => true)
+    print(io, "\e[?2026h\e[?25l\e[?7l\e[r")
+    for i in (whole ? (1:n) : changed)
+        runs = whole || !scr.known[i] ? nothing :
+               cellruns(scr.rows[i], scr.bytes[i], new[i], w, limit)
+        if runs === nothing
+            print(io, "\e[", i, "H\e[M\e[L")
+            write(io, nb[i])
+        else
+            for (cols, piece, pad) in runs
+                print(io, "\e[", i, ";", first(cols), "H")
+                writerow(cio, piece)
+                pad > 0 && print(io, " "^pad)
+            end
+        end
+        scr.bytes[i], scr.rows[i], scr.known[i] = nb[i], new[i], true
+    end
+    print(io, "\e[?7h", title)
+    cur === nothing || print(io, "\e[", cur[1], ";", cur[2], "H\e[?25h")
+    print(io, "\e[?2026l")
+    take!(io)
+end
+
+"""
+A row by column, for comparing two: each cell of `cells`, the column it starts
+at, its text as drawn (a tab a space), and the annotations over it, in order;
+and for each column of `w`, the cell there, `0` past the row's end. `nothing`
+for a row that cannot be compared by cell - see [`frame_bytes!`](@ref).
+"""
+function bycolumn(x::Row, w::Int)
+    isempty(verbatims(x)) || return nothing
+    cs = cells(x)
+    str = x.string
+    col = zeros(Int, w)
+    start = Vector{Int}(undef, length(cs))
+    text = Vector{String}(undef, length(cs))
+    anns = Vector{Vector{Tuple{Symbol,Any}}}(undef, length(cs))
+    all_ = StyledStrings.annotations(x)
+    c = 1
+    for (k, cell) in enumerate(cs)
+        cell.w > 0 && c + cell.w - 1 <= w || return nothing
+        start[k] = c
+        for _ in 1:cell.w
+            col[c] = k; c += 1
+        end
+        g = SubString(str, cell.lo, thisind(str, cell.hi))
+        text[k] = g == "\t" ? " " : String(g)
+        anns[k] = Tuple{Symbol,Any}[(annlabel(a), annvalue(a)) for a in all_
+                                     if cell.lo in annregion(a)]
+    end
+    (; cs, col, start, text, anns)
+end
+
+"A cell that draws as the blank a deleted line is: a space with nothing over it."
+blankcell(x, k::Int) = x.text[k] == " " && isempty(x.anns[k])
+
+function samecell(o, n, c::Int)
+    ko, kn = o.col[c], n.col[c]
+    ko == 0 && kn == 0 && return true
+    ko == 0 && return blankcell(n, kn)
+    kn == 0 && return blankcell(o, ko)
+    o.start[ko] == n.start[kn] && o.cs[ko].w == n.cs[kn].w &&
+        o.text[ko] == n.text[kn] && isequal(o.anns[ko], n.anns[kn])
+end
+
+"The columns of the cell at column `c` of `x`; `c` alone past its end."
+cellcols(x, c::Int) = (k = x.col[c]; k == 0 ? (c:c) : (x.start[k]:x.start[k] + x.cs[k].w - 1))
+
+haslink(x, c::Int) = (k = x.col[c]; k != 0 && any(a -> first(a) === :link, x.anns[k]))
+
+"""
+The runs that turn `old` (written as `oldbytes`) into `new` by writing cells
+over it, as `(columns, piece of new, spaces after it)`, or `nothing` when the
+line is to be written whole: more than `limit` cells changed, a link in a run,
+or a row that cannot be compared by cell.
+"""
+function cellruns(old::Row, oldbytes::Vector{UInt8}, new::Row, w::Int, limit::Int)
+    # The faces may write otherwise now (a theme), and what is on the screen
+    # is what they wrote then: compared under today's, the cells would agree
+    # where the screen does not.
+    rowbytes(old) == oldbytes || return nothing
+    o = bycolumn(old, w); o === nothing && return nothing
+    n = bycolumn(new, w); n === nothing && return nothing
+    diff = [!samecell(o, n, c) for c in 1:w]
+    count(diff) <= limit || return nothing
+    # Maximal runs of changed columns, those within a cursor move of each
+    # other made one, and each grown to whole characters on both sides.
+    runs = UnitRange{Int}[]
+    for c in 1:w
+        diff[c] || continue
+        if !isempty(runs) && c - last(runs[end]) <= 4
+            runs[end] = first(runs[end]):c
+        else
+            push!(runs, c:c)
+        end
+    end
+    grown = UnitRange{Int}[]
+    for r in runs
+        a, b = first(r), last(r)
+        while true
+            a2 = min(a, first(cellcols(o, a)), first(cellcols(n, a)))
+            b2 = max(b, last(cellcols(o, b)), last(cellcols(n, b)))
+            (a2, b2) == (a, b) && break
+            a, b = a2, b2
+        end
+        if !isempty(grown) && a <= last(grown[end]) + 1
+            grown[end] = first(grown[end]):max(b, last(grown[end]))
+        else
+            push!(grown, a:b)
+        end
+    end
+    out = Tuple{UnitRange{Int},Row,Int}[]
+    for r in grown
+        any(c -> haslink(o, c) || haslink(n, c), r) && return nothing
+        ks = filter(!=(0), n.col[r])
+        piece = isempty(ks) ? Row("", Annot[]) :
+                slice(new, n.cs[first(ks)].lo, n.cs[last(ks)].hi)
+        pad = isempty(ks) ? length(r) : last(r) - last(cellcols(n, n.start[last(ks)]))
+        push!(out, (r, piece, pad))
+    end
+    out
+end
 
 """
     input_waiting(io) -> Bool

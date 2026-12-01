@@ -55,8 +55,9 @@ embeds one.
                    sent before raw mode went is read before it does
   * `reader.jl`    `InputReader`: a task reading one event each time it is
                    armed, onto a channel the host's loop waits on
-  * `frame.jl`     `frame_bytes`, a frame as one write, and `input_waiting`,
-                   when not to write one
+  * `frame.jl`     `frame_bytes`, a frame as one write; `frame_bytes!`, only
+                   what changed since the last, against a `Screen`; and
+                   `input_waiting`, when not to write one
   * `scroll.jl`    `listwindow` and `listmove`: a cursor in a list taller
                    than its box, and the box scrolled to keep it
   * `textarea.jl`  `TextArea`, the multi-line composer
@@ -93,7 +94,7 @@ export markdown_rows
 export KeyEvent, PasteEvent, MouseEvent, SchemeEvent, FocusEvent, LegacyMouseEvent,
        FenceEvent, readevent, scheme_reports
 export enter_terminal, leave_terminal, InputReader, arm!, suspend!, resume!, EndEvent, frame_bytes,
-       input_waiting
+       frame_bytes!, Screen, forget!, input_waiting
 # The key vocabulary is `readevent`'s or a host's to produce and every widget's
 # to bind, so it is re-exported rather than left behind the submodule: a program
 # that reads a keystroke has to be able to say `K_LEFT` without knowing where it
