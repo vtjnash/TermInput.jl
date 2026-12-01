@@ -1631,79 +1631,77 @@ end
 end
 
 @testset "a frame against the screen writes what changed" begin
+    W = 100   # 5% is five cells: four are written as cells, five are the line
     hold(body) = string("\e[?2026h\e[?25l\e[?7l\e[r", body, "\e[?7h\e[?2026l")
-    fb!(s, rows; w = 40, h = 20) = String(frame_bytes!(s, rows; w, h))
+    fb!(s, rows; w = W, h = 20) = String(frame_bytes!(s, rows; w, h))
     s = Screen()
-    rows = AbstractString[rowpad("line $i", 40) for i in 1:20]
+    rows = AbstractString[rowpad("line $i", W) for i in 1:20]
     # Knowing nothing, it is every row, as `frame_bytes` writes them.
     @test fb!(s, rows) == String(frame_bytes(rows; h = 20))
     # Nothing changed is nothing written but the hold.
     @test fb!(s, rows) == hold("")
     # One cell is that cell, over what is there - no line deleted.
-    rows[3] = rowpad("line X", 40)
+    rows[3] = rowpad("line X", W)
     @test fb!(s, rows) == hold("\e[3;6HX")
     # Cells a few apart are one run, and far apart two.
-    rows[3] = rowpad("lYne Z", 40)
+    rows[3] = rowpad("lYne Z", W)
     @test fb!(s, rows) == hold("\e[3;2HYne Z")
-    rows[3] = rowpad(string("lyne Z", " "^30, "end"), 40)
+    rows[3] = rowpad(string("lyne Z", " "^30, "end"), W)
     @test fb!(s, rows) == hold("\e[3;2Hy\e[3;37Hend")
     # Past the new row's end the cells are spaces, as the deleted line was.
     rows[7] = "short"; fb!(s, rows)
     rows[7] = "sh"
     @test fb!(s, rows) == hold("\e[7;3H   ")
-    # Over the limit - 5% of the width, and never fewer than four - the line
-    # is written whole.
-    rows[4] = rowpad("a different line", 40)
+    # Five cells is 5% of the width, which is the line written whole.
+    rows[4] = rowpad("a different line", W)
     @test fb!(s, rows) == hold(string("\e[4H\e[M\e[L", rows[4].string))
-    rows[4] = rowpad("a dXXXXrent line", 40)
+    rows[4] = rowpad("a dXXXXrent line", W)
     @test fb!(s, rows) == hold("\e[4;4HXXXX")
-    rows[4] = rowpad("a dYYYYYent line", 40)
+    rows[4] = rowpad("a dYYYYYent line", W)
     @test occursin("\e[4H\e[M\e[L", fb!(s, rows))
-    w100 = Screen(); fb!(w100, ["x"^100]; w = 100, h = 1)
-    @test fb!(w100, ["y"^5 * "x"^95]; w = 100, h = 1) == hold("\e[1;1Hyyyyy")
     # A cell is its face too, written in it and closed.
     out(r) = sprint(print, r; context = :color => true)
-    rows[5] = rowpad(rowcat("ab ", faced("bold", Face(weight = :bold))), 40); fb!(s, rows)
-    rows[5] = rowpad(rowcat("ab ", faced("bolt", Face(weight = :bold))), 40)
+    rows[5] = rowpad(rowcat("ab ", faced("bold", Face(weight = :bold))), W); fb!(s, rows)
+    rows[5] = rowpad(rowcat("ab ", faced("bolt", Face(weight = :bold))), W)
     @test fb!(s, rows) == hold(string("\e[5;7H", out(faced("t", Face(weight = :bold)))))
-    rows[5] = rowpad(rowcat("ab ", faced("bolt", Face(weight = :light))), 40)
+    rows[5] = rowpad(rowcat("ab ", faced("bolt", Face(weight = :light))), W)
     @test fb!(s, rows) == hold(string("\e[5;4H", out(faced("bolt", Face(weight = :light)))))
-    rows[5] = rowpad(rowcat("ab ", faced("bolt!", Face(weight = :bold))), 40)
+    rows[5] = rowpad(rowcat("ab ", faced("bolt!", Face(weight = :bold))), W)
     @test occursin("\e[5H\e[M\e[L", fb!(s, rows))
     # A wide character is never split: the run grows to the whole of it, in
     # the old row and the new.
-    rows[6] = rowpad("x中y", 40); fb!(s, rows)
-    rows[6] = rowpad("x文y", 40)
+    rows[6] = rowpad("x中y", W); fb!(s, rows)
+    rows[6] = rowpad("x文y", W)
     @test fb!(s, rows) == hold("\e[6;2H文")
-    rows[6] = rowpad("xa文", 40)
+    rows[6] = rowpad("xa文", W)
     @test fb!(s, rows) == hold("\e[6;2Ha文")
     # A link is never written over a cell, nor a cell over one: the line is
     # deleted, which is what frees xterm.js's marker for it. A link elsewhere
     # on the line is left alone.
-    rows[8] = rowpad(rowcat("x ", TermInput.linked("link", "http://u")), 40); fb!(s, rows)
-    rows[8] = rowpad(rowcat("y ", TermInput.linked("link", "http://u")), 40)
+    rows[8] = rowpad(rowcat("x ", TermInput.linked("link", "http://u")), W); fb!(s, rows)
+    rows[8] = rowpad(rowcat("y ", TermInput.linked("link", "http://u")), W)
     @test fb!(s, rows) == hold("\e[8;1Hy")
-    rows[8] = rowpad(rowcat("y ", TermInput.linked("lino", "http://u")), 40)
+    rows[8] = rowpad(rowcat("y ", TermInput.linked("lino", "http://u")), W)
     @test occursin("\e[8H\e[M\e[L", fb!(s, rows))
-    rows[8] = rowpad(rowcat("y ", TermInput.linked("lino", "http://v")), 40)
+    rows[8] = rowpad(rowcat("y ", TermInput.linked("lino", "http://v")), W)
     @test occursin("\e[8H\e[M\e[L", fb!(s, rows))
     # A verbatim piece, and a row wider than the screen, are whole lines.
     rows[9] = rowcat("ab", verbatim("\e[31mxy", 2)); fb!(s, rows)
     rows[9] = rowcat("ac", verbatim("\e[31mxy", 2))
     @test occursin("\e[9H\e[M\e[L", fb!(s, rows))
-    rows[10] = "z"^41; fb!(s, rows)
-    rows[10] = "y" * "z"^40
+    rows[10] = "z"^(W + 1); fb!(s, rows)
+    rows[10] = "y" * "z"^W
     @test occursin("\e[10H\e[M\e[L", fb!(s, rows))
     # A face that writes otherwise now - a theme - is the line again, though
     # the row is the same: what is on the screen is what it wrote then.
-    rows[11] = rowpad(faced("abc", Face(foreground = :red)), 40); fb!(s, rows)
+    rows[11] = rowpad(faced("abc", Face(foreground = :red)), W); fb!(s, rows)
     s.bytes[11] = copy(s.bytes[11]); push!(s.bytes[11], UInt8(' '))
-    rows[11] = rowpad(faced("abd", Face(foreground = :red)), 40)
+    rows[11] = rowpad(faced("abd", Face(foreground = :red)), W)
     @test occursin("\e[11H\e[M\e[L", fb!(s, rows))
-    # More than a quarter of the lines, and more than eight, is every row.
-    for i in 1:8; rows[i] = rowpad(string("p$i", "-"^10), 40); end
-    @test count("\e[M", fb!(s, rows)) == 8
-    for i in 1:9; rows[i] = rowpad("q$i", 40); end
+    # More than a quarter of the lines is every row.
+    for i in 1:5; rows[i] = rowpad(string("p$i", "-"^10), W); end
+    @test count("\e[M", fb!(s, rows)) == 5
+    for i in 1:6; rows[i] = rowpad("q$i", W); end
     @test fb!(s, rows) == String(frame_bytes(rows; h = 20))
     big = Screen(); tall = AbstractString[rowpad("r$i", 10) for i in 1:60]; fb!(big, tall; w = 10, h = 60)
     for i in 1:15; tall[i] = rowpad("s"^7, 10); end
@@ -1716,16 +1714,34 @@ end
     @test fb!(s, rows) == hold(string("\e[2H\e[M\e[L", rows[2].string))
     forget!(s)
     @test count("\e[M", fb!(s, rows)) == 20
-    @test count("\e[M", fb!(s, rows; w = 41)) == 20
+    @test count("\e[M", fb!(s, rows; w = W + 1)) == 20
     @test count("\e[M", fb!(s, rows[1:19]; h = 19)) == 19
     # The title and the cursor go as `frame_bytes` puts them.
-    t = String(frame_bytes!(s, rows[1:19], "\e]2;t\e\\", (2, 3); w = 40, h = 19))
+    t = String(frame_bytes!(s, rows[1:19], "\e]2;t\e\\", (2, 3); w = W, h = 19))
     @test t == "\e[?2026h\e[?25l\e[?7l\e[r\e[?7h\e]2;t\e\\\e[2;3H\e[?25h\e[?2026l"
+    # A screen of fewer than eight lines is every row, every frame, changed or
+    # not; one of fewer than four columns never has a cell written; and up to
+    # twenty, one cell is 5% or more.
+    short = AbstractString[rowpad("s$i", W) for i in 1:7]
+    fb!(s, short; h = 7)
+    @test fb!(s, short; h = 7) == String(frame_bytes(short; h = 7))
+    eight = AbstractString[rowpad("e$i", W) for i in 1:8]
+    fb!(s, eight; h = 8)
+    @test fb!(s, eight; h = 8) == hold("")
+    narrow = Screen(; cells = 1.0); fb!(narrow, ["abc"]; w = 3, h = 8)
+    @test occursin("\e[1H\e[M\e[L", fb!(narrow, ["abd"]; w = 3, h = 8))
+    four = Screen(; cells = 1.0); fb!(four, ["abcd"]; w = 4, h = 8)
+    @test fb!(four, ["abce"]; w = 4, h = 8) == hold("\e[1;4He")
+    fb!(s, [rowpad("x", 20)]; w = 20, h = 8)
+    @test occursin("\e[1H\e[M\e[L", fb!(s, [rowpad("y", 20)]; w = 20, h = 8))
+    fb!(s, [rowpad("x", 21)]; w = 21, h = 8)
+    @test fb!(s, [rowpad("y", 21)]; w = 21, h = 8) == hold("\e[1;1Hy")
     # The limits are the host's to set.
     tight = Screen(; minrows = 0, rows = 0.0); fb!(tight, ["a", "b"]; w = 1, h = 2)
     @test count("\e[M", fb!(tight, ["c", "b"]; w = 1, h = 2)) == 2
-    loose = Screen(; mincells = 40); fb!(loose, [rowpad("a", 40)]; w = 40, h = 1)
-    @test fb!(loose, [rowpad("b"^30, 40)]; w = 40, h = 1) == hold("\e[1;1H" * "b"^30)
+    loose = Screen(; cells = 0.5); fb!(loose, [rowpad("a", 40)]; w = 40, h = 8)
+    @test fb!(loose, [rowpad("b"^19, 40)]; w = 40, h = 8) == hold("\e[1;1H" * "b"^19)
+    @test occursin("\e[1H\e[M\e[L", fb!(loose, [rowpad("c"^20, 40)]; w = 40, h = 8))
 end
 
 @testset "no frame while input is waiting" begin

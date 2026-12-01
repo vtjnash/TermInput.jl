@@ -197,13 +197,17 @@ the row drawn there and the bytes it was written as, or not known: a new
 
 The four numbers are where writing less stops paying:
 
-  * **Changed rows.** A frame that changes more than `rows` of the lines, and
-    more than `minrows`, is written whole, every row as [`frame_bytes`](@ref)
-    writes it: a scroll or a new page changes nearly every line, and a frame
-    that is mostly new is one the terminal should draw as one.
-  * **Changed cells.** A line that changes in at most `cells` of the width, or
-    in at most `mincells` columns where that is more, is written as only the
-    cells that changed; otherwise its line is deleted and written again.
+  * **Changed rows.** A frame that changes more than `rows` of the lines is
+    written whole, every row as [`frame_bytes`](@ref) writes it: a scroll or a
+    new page changes nearly every line, and a frame that is mostly new is one
+    the terminal should draw as one. So is every frame of fewer than
+    `minrows` lines, changed or not, where a quarter is a line or two and the
+    saving is nothing next to the edge cases.
+  * **Changed cells.** A line that changes in fewer than `cells` of the width
+    is written as only the cells that changed; otherwise its line is deleted
+    and written again. Never on a screen narrower than `mincells` columns, by
+    the same reasoning - and up to twenty columns one cell is 5% or more, so
+    the default patches nothing there either.
 
 It is the host's to say when the terminal stopped showing what the screen
 thinks it does: [`forget!`](@ref) a line something else drew on - a cell
@@ -287,13 +291,14 @@ function frame_bytes!(scr::Screen, rows::AbstractVector{<:AbstractString},
     new = Row[i <= length(rows) ? row(rows[i]) : Row("", Annot[]) for i in 1:n]
     nb = Vector{UInt8}[rowbytes(r) for r in new]
     changed = Int[i for i in 1:n if !scr.known[i] || nb[i] != scr.bytes[i]]
-    whole = length(changed) > max(scr.minrows, floor(Int, scr.rowfrac * n))
-    limit = max(scr.mincells, floor(Int, scr.cellfrac * w))
+    whole = n < scr.minrows || length(changed) > scr.rowfrac * n
+    patch = w >= scr.mincells
+    limit = scr.cellfrac * w
     io = IOBuffer()
     cio = IOContext(io, :color => true)
     print(io, "\e[?2026h\e[?25l\e[?7l\e[r")
     for i in (whole ? (1:n) : changed)
-        runs = whole || !scr.known[i] ? nothing :
+        runs = whole || !patch || !scr.known[i] ? nothing :
                cellruns(scr.rows[i], scr.bytes[i], new[i], w, limit)
         if runs === nothing
             print(io, "\e[", i, "H\e[M\e[L")
@@ -363,10 +368,10 @@ haslink(x, c::Int) = (k = x.col[c]; k != 0 && any(a -> first(a) === :link, x.ann
 """
 The runs that turn `old` (written as `oldbytes`) into `new` by writing cells
 over it, as `(columns, piece of new, spaces after it)`, or `nothing` when the
-line is to be written whole: more than `limit` cells changed, a link in a run,
+line is to be written whole: `limit` cells changed or more, a link in a run,
 or a row that cannot be compared by cell.
 """
-function cellruns(old::Row, oldbytes::Vector{UInt8}, new::Row, w::Int, limit::Int)
+function cellruns(old::Row, oldbytes::Vector{UInt8}, new::Row, w::Int, limit::Float64)
     # The faces may write otherwise now (a theme), and what is on the screen
     # is what they wrote then: compared under today's, the cells would agree
     # where the screen does not.
@@ -374,7 +379,7 @@ function cellruns(old::Row, oldbytes::Vector{UInt8}, new::Row, w::Int, limit::In
     o = bycolumn(old, w); o === nothing && return nothing
     n = bycolumn(new, w); n === nothing && return nothing
     diff = [!samecell(o, n, c) for c in 1:w]
-    count(diff) <= limit || return nothing
+    count(diff) < limit || return nothing
     # Maximal runs of changed columns, those within a cursor move of each
     # other made one, and each grown to whole characters on both sides.
     runs = UnitRange{Int}[]
