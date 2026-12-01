@@ -126,6 +126,22 @@ carries one annotation, `:verbatim => w`, and nothing else is laid over it.
 verbatim(text::AbstractString, w::Int) =
     Row(String(text), isempty(text) ? Annot[] : Annot[annot(1:ncodeunits(text), :verbatim, w)])
 
+"""
+    pinned(s) -> Row
+
+`s` as a piece of a row that is drawn at the column the row measured for it,
+whatever the terminal made of what came before: [`writerow`](@ref) moves the
+cursor there first, when something before it on the row may have been drawn
+wider or narrower than `textwidth` said. For the edges of a box - a pane's
+border, so a misjudged emoji inside it stays inside it. It carries
+`:pinned => true` and keeps the faces it has.
+"""
+function pinned(s::Union{AbstractString,AbstractChar})
+    r = row(s)
+    isempty(r.string) && return r
+    Row(r.string, vcat(annots(r), Annot[annot(1:ncodeunits(r.string), :pinned, true)]))
+end
+
 "The `:verbatim` ranges of `s` and their widths, in order."
 function verbatims(s::AnnotatedString)
     out = Tuple{UnitRange{Int},Int}[]

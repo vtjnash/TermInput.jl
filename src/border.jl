@@ -203,14 +203,14 @@ function dialogbox(w::Int; width::Int = DIALOG_WIDTH, box = boxstyle(), chrome =
     ml, mr = box.mid.left, box.mid.right
     bl, bm, br = box.bottom.left, box.bottom.mid, box.bottom.right
     row(s, style::Face = NOSTYLE) =
-        rowcat(" "^pad, faced(ml, D), " ", faced(rowpad(rowfit(s, iw), iw), style), " ",
-               faced(mr, D))
+        rowcat(" "^pad, faced(pinned(ml), D), " ", faced(rowpad(rowfit(s, iw), iw), style), " ",
+               faced(pinned(mr), D))
     # `tl tm " "` + title + `" "` + bar + `tr` must total `bw`, so the filler is
     # `bw - 5 - |title|`.
     function head(t)
         tt = rowfit(t, iw - 2)
         rowcat(" "^pad, faced(string(tl, tm, " "), D), faced(tt, chrome.strong),
-               faced(string(" ", string(tm)^max(0, bw - 5 - rowwidth(tt)), tr), D))
+               faced(pinned(string(" ", string(tm)^max(0, bw - 5 - rowwidth(tt)), tr)), D))
     end
     top() = rowcat(" "^pad, faced(string(tl, string(tm)^max(0, bw - 2), tr), D))
     foot() = rowcat(" "^pad, faced(string(bl, string(bm)^max(0, bw - 2), br), D))

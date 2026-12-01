@@ -138,7 +138,7 @@ function tablelayout(cells::AbstractMatrix, w::Int = 0; header = nothing, footer
         for j in 1:h
             x = faced(string(l.left), rule)
             for k in 1:n
-                x = rowcat(x, col[k][j], faced(string(k == n ? l.right : l.vertical), rule))
+                x = rowcat(x, col[k][j], faced(pinned(k == n ? l.right : l.vertical), rule))
             end
             push!(out, x); push!(origin, d)
         end

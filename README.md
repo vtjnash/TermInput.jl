@@ -140,7 +140,15 @@ itself and takes none of what follows. A host that has nothing composes these.
   written by StyledStrings in its faces whatever the stream, or a `String`
   written as it is; a `verbatim` piece of one is written untouched and closed,
   and the cursor moved past its width for the rest of the row - which is
-  `writerow`, for a host placing rows itself. A frame need not be the whole
+  `writerow`, for a host placing rows itself. Every row is written on a line
+  already blank, so a run of spaces nothing shows (no background, inverse,
+  underline or link over it) is a cursor move where that is shorter, and the
+  spaces at a row's end are not written at all - a third to a half of a
+  frame. A `pinned` piece, which every edge of a box is, is put at its
+  column by a move whenever a character before it on the row is one the
+  terminal may draw wider or narrower than `textwidth` says (an emoji, a
+  grapheme of several characters), so that character moves the rest of its
+  pane's line and not the border. A frame need not be the whole
   screen: `top` starts it at a line and `region = :keep` leaves the host's
   scroll region alone, for a strip pinned under output that goes on
   scrolling; and `inline = n` draws it under the cursor, over the `n` lines
@@ -414,7 +422,8 @@ which StyledStrings writes. `rowwidth`, `rowfit`, `rowpad`, `rowmid`,
 keep the faces over whatever they keep: a cut through a bold title ends in a
 bold `…`, and a face across a wrap is on both rows, each closing it. `faced(s,
 face)` draws `s` in a face, under the faces it has, `overlaid` lays one over a
-range, `linked` makes it a hyperlink, and `rowcat` is `*` for rows, which on
+range, `linked` makes it a hyperlink, `pinned` puts it at its column however
+the terminal drew what came before, and `rowcat` is `*` for rows, which on
 1.10 drops the faces. And `verbatim(text, w)` is a piece of a row that is
 somebody else's escapes, drawn as it is and `w` wide - a program's screen as a
 multiplexer gave it: its width is never measured and nothing cuts or wraps
@@ -478,7 +487,7 @@ is likely to have already or one it uses once, where it sets a widget up:
   `DOUBLECLICK`, `WHEEL_ROWS`, `writerow` and `tablerows`,
   and for rows of faces `Row`, `row`, `rowhead`, `rowtail`,
   `rowlines`, `rowwraplines`, `rowrstrip`, `rowvpad`, `overlaid`, `linked`,
-  `verbatim` and the break they wrap at, `wrapspans`
+  `pinned`, `verbatim` and the break they wrap at, `wrapspans`
 * `MarkdownStyle`, `MDRow`, `highlight`, `codemime` and `highlighted_lines`,
   which a host drawing markdown builds, reads, extends and borrows
 * `ACTIONS`, which is what `handle!` answers

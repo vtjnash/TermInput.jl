@@ -18,7 +18,7 @@ import TermInput: settext!, curline, move!, newline!, insertblock!, paste!,
     centred, CHROME, ACTIONS, click!, query, query!, selected, matches, doubled,
     DOUBLECLICK, oneline, column, BOXES, Box, BoxLine, BG_QUERY, SCHEME_REPORT, BG_REPORT, FOCUS_REPORT, HeldTerminal,
     FENCE_QUERY, FENCE_REPORT, FENCE_PATIENCE, fence_in
-import TermInput: Row, verbatim, linked, overlaid, rowhead, rowtail, rowlines, rowwraplines
+import TermInput: Row, verbatim, linked, pinned, overlaid, rowhead, rowtail, rowlines, rowwraplines
 import InteractiveUtils
 import StyledStrings: Face, SimpleColor
 import StyledStrings
@@ -1633,7 +1633,9 @@ end
 @testset "a frame against the screen writes the lines that changed" begin
     W = 100
     hold(body) = string("\e[?2026h\e[?25l\e[?7l\e[r", body, "\e[?7h\e[?2026l")
-    line(i, r) = string("\e[", i, "H\e[M\e[L", sprint(TermInput.writerow, r; context = :color => true))
+    line(i, r) = string("\e[", i, "H\e[M\e[L",
+                        sprint((io, r) -> TermInput.writerow(io, r; blank = true), r;
+                               context = :color => true))
     fb!(s, rows; w = W, h = 20) = String(frame_bytes!(s, rows; w, h))
     s = Screen()
     rows = AbstractString[rowpad("line $i", W) for i in 1:20]
@@ -2203,7 +2205,7 @@ end
     # taller one left below it cleared.
     s = String(frame_bytes(rows3; inline = 3))
     @test occursin("\e[3A\r\e[2Kone", s) && !occursin(r"\e\[\d+(;\d+)?H", s)
-    @test occursin("\r\n\e[2Ktwo", s) && occursin("three     \r\n\e[J", s)
+    @test occursin("\r\n\e[2Ktwo", s) && occursin("three\r\n\e[J", s)
     @test !occursin("\e[r", s)
     @test !occursin("A", String(frame_bytes(rows3; inline = 0)))
     # No rows is the last frame taken off, and the cursor where it began.
@@ -2227,6 +2229,53 @@ end
     TermInput.writerow(io, "a\tb")
     @test String(take!(io)) == "a b"
     @test !(UInt8('\t') in frame_bytes([rowpad("x\ty", 10)]))
+end
+
+@testset "a row on a blank line skips its spaces and pins its edges" begin
+    wr(r; blank = true) = sprint((io, r) -> TermInput.writerow(io, r; blank), r;
+                                 context = :color => true)
+    B = Face(background = :blue)
+    # Spaces at the end are left off, and a run longer than the move over it
+    # is the move; a short one is written.
+    @test wr(rowpad("ab", 40)) == "ab"
+    @test wr(rowcat("a", " "^20, "b")) == "a\e[22Gb"
+    @test wr(rowcat("a", " "^4, "b")) == "a    b"
+    @test wr(rowcat("a", " "^5, "b")) == "a\e[7Gb"
+    @test wr(rowcat(" "^20, "b")) == "\e[21Gb"
+    # Without `blank`, every space is written, as before.
+    @test wr(rowpad("ab", 10); blank = false) == "ab        "
+    # A space that shows is written: a background, inverse, an underline, a
+    # link; one under a face that only colours text is not.
+    @test wr(rowcat("a", faced(" "^20, B), "b")) == string("a", wr(faced(" "^20, B)), "b")
+    @test wr(rowcat("a", faced(" "^20, Face(inverse = true)), "b")) ==
+          string("a", wr(faced(" "^20, Face(inverse = true))), "b")
+    @test occursin(" "^20, wr(rowcat("a", faced(" "^20, Face(underline = true)), "b")))
+    @test occursin(" "^20, wr(rowcat("a", linked(" "^20, "http://u"), "b")))
+    @test wr(rowcat("a", faced(" "^20, Face(foreground = :red)), "b")) == "a\e[22Gb"
+    @test wr(faced(rowpad("ab", 40), Face(foreground = :red))) == wr(faced("ab", Face(foreground = :red)))
+    # A face open over the run costs its closing and opening again, so a run
+    # under one has to be longer to be skipped.
+    red = Face(foreground = :red)
+    @test wr(faced(rowcat("a", " "^10, "b"), red)) == wr(faced(rowcat("a", " "^10, "b"), red); blank = false)
+    @test occursin("\e[43G", wr(faced(rowcat("a", " "^41, "b"), red)))
+    # A pinned edge is put at its column after a character whose width is not
+    # sure, and only then.
+    bar = pinned("│")
+    @test wr(rowcat("ab", bar, "c"); blank = false) == "ab│c"
+    @test wr(rowcat("a😀", bar, "c")) == "a😀\e[4G│c"
+    @test wr(rowcat("é…─", bar)) == "é…─│"
+    @test wr(rowcat("e\u0301", bar)) == "e\u0301\e[2G│"
+    @test wr(rowcat("中", bar, "x中", bar)) == "中\e[3G│x中\e[7G│"
+    # One move is enough for the rest: after it, nothing is unsure until the
+    # next such character, and a skipped run is a move as good as a pin.
+    @test wr(rowcat("😀", bar, bar)) == "😀\e[3G││"
+    @test wr(rowcat("😀", " "^10, bar)) == "😀\e[13G│"
+    # A pin keeps its faces; and pinned edges of a box are what a border is.
+    @test wr(rowcat("😀", faced(bar, B))) == string("😀\e[3G", wr(faced("│", B)))
+    pins(r) = count(a -> TermInput.annlabel(a) === :pinned, StyledStrings.annotations(r))
+    @test pins(TermInput.dialogbox(40).row("x")) == 2
+    @test pins(TermInput.dialogbox(40).head("t")) == 1
+    @test pins(TermInput.tablerows(["a" "b"]; box = BOXES.SQUARE)[2]) == 2
 end
 
 @testset "a widget at its own height" begin

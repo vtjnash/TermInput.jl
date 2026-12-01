@@ -117,7 +117,7 @@ function frame_bytes(rows::AbstractVector{<:AbstractString}, title::AbstractStri
         print(io, "\r")
         for i in 1:n
             print(io, i == 1 ? "\e[2K" : "\r\n\e[2K")
-            i <= length(rows) && writerow(cio, rows[i])
+            i <= length(rows) && writerow(cio, rows[i]; blank = true)
         end
         # Under the frame, and nothing of a taller one before it left there.
         n > 0 && print(io, "\r\n")
@@ -131,7 +131,7 @@ function frame_bytes(rows::AbstractVector{<:AbstractString}, title::AbstractStri
         region === :reset && print(io, "\e[r")
         for i in 1:n
             print(io, "\e[", top + i - 1, region === :reset ? "H\e[M\e[L" : "H\e[2K")
-            i <= length(rows) && writerow(cio, rows[i])
+            i <= length(rows) && writerow(cio, rows[i]; blank = true)
         end
         print(io, "\e[?7h", title)
         cur === nothing || print(io, "\e[", top + cur[1] - 1, ";", cur[2], "H\e[?25h")
@@ -141,42 +141,147 @@ function frame_bytes(rows::AbstractVector{<:AbstractString}, title::AbstractStri
 end
 
 """
-    writerow(io, row)
+    writerow(io, row; blank = false)
 
-One row onto `io` where the cursor is, as [`frame_bytes`](@ref) writes each of
-its rows: its faces by StyledStrings, a tab as the one space `rowwidth`
-counted it as, and each `:verbatim` piece
-([`verbatim`](@ref)) as it is, with a reset after it, since what it opened is
-its own and the row goes on; then the cursor is moved to the column after its
-width, and the rest of the row is written from there. For a host that places
-its rows itself. `io` decides colour as anywhere else - an `IOContext` with
-`:color => true` for the faces to be written.
+One row onto `io` from the first column of a line, as [`frame_bytes`](@ref)
+writes each of its rows: its faces by StyledStrings, a tab as the one space
+`rowwidth` counted it as, and each `:verbatim` piece ([`verbatim`](@ref)) as
+it is, with a reset after it, since what it opened is its own and the row goes
+on; then the cursor is moved to the column after its width, and the rest of
+the row is written from there. For a host that places its rows itself. `io`
+decides colour as anywhere else - an `IOContext` with `:color => true` for the
+faces to be written.
+
+**A piece [`pinned`](@ref) is put at its column**, by a cursor move before it,
+whenever a character before it on the row is one the terminal may not draw as
+wide as `textwidth` says: anything but ASCII, Latin-1, general punctuation and
+the box-drawing and block characters, and any grapheme of more than one
+character - an emoji, a flag, an accent combined. The border of a pane is
+pinned, so a comment's emoji drawn a column off moves the rest of its line in
+the pane and not the border or the pane beside it.
+
+**With `blank`, a run of spaces nothing shows is not written**: the cursor is
+moved over it, where that is shorter, and the spaces at the end of the row are
+left off. It is for a line known blank - one deleted, inserted or erased
+first, as every row of `frame_bytes` is. A space shows when a face over it
+has a background, is inverse, underlined or struck through, and when it is
+in a link; a face that only colours text does not show on a space, though the
+run under it is then written with the face closed before it and opened again
+after, which a run has to be longer to pay for. The move puts what follows at
+its column, the same as a pin.
 
 Nothing measures what a verbatim piece drew: a program's row as its multiplexer
 gave it keeps its trailing spaces only up to the last cell written, and is
 narrower than its pane - which a line erased or deleted first is already blank
 under.
 """
-writerow(io::IO, s::AbstractString) = (print(io, replace(s, '\t' => ' ')); nothing)
-writerow(io::IO, s::SubString{<:AnnotatedString}) = writerow(io, row(s))
-function writerow(io::IO, s::AnnotatedString)
+writerow(io::IO, s::AbstractString; blank::Bool = false) = writerow(io, row(s); blank)
+function writerow(io::IO, s::AnnotatedString; blank::Bool = false)
     x = row(s)
-    vs = verbatims(x)
-    isempty(vs) && (print(io, untabbed(x)); return nothing)
     str = x.string
-    col, i = 1, 1
-    for (r, vw) in vs
-        if first(r) > i
-            piece = slice(x, i, first(r) - 1)
-            print(io, untabbed(piece)); col += rowwidth(piece)
-        end
-        print(io, SubString(str, first(r), thisind(str, last(r))), "\e[0m")
-        col += vw
-        print(io, "\e[", col, "G")
-        i = last(r) + 1
+    anns = StyledStrings.annotations(x)
+    if !blank && !any(a -> annlabel(a) === :verbatim || annlabel(a) === :pinned, anns)
+        print(io, untabbed(x))
+        return nothing
     end
-    i <= ncodeunits(str) && print(io, untabbed(slice(x, i, ncodeunits(str))))
+    cs = cells(x)
+    n = length(cs)
+    vstart = Set{Int}(first(r) for (r, _) in verbatims(x))
+    pin = falses(n)
+    shown = falses(n)     # a space that draws something
+    spans = falses(n)     # a face or a link on both sides of the cell
+    faces = [Any[] for _ in 1:n]
+    for a in anns
+        l = annlabel(a)
+        l in (:pinned, :face, :link) || continue
+        r = annregion(a)
+        for k in 1:n
+            cs[k].lo in r || continue
+            if l === :pinned
+                pin[k] = true
+            elseif l === :link
+                shown[k] = true
+            else
+                push!(faces[k], annvalue(a))
+            end
+        end
+    end
+    quiet = falses(n)
+    if blank
+        seen = Dict{Vector{Any},Bool}()
+        for k in 1:n
+            cs[k].space && !shown[k] && !(cs[k].lo in vstart) || continue
+            quiet[k] = isempty(faces[k]) || get!(() -> invisible(faces[k]), seen, faces[k])
+        end
+    end
+    col, seg, unsure = 1, 1, false
+    function flush(upto)
+        upto >= seg && print(io, untabbed(slice(x, cs, seg:upto)))
+        seg = upto + 1
+    end
+    k = 1
+    while k <= n
+        c = cs[k]
+        if c.lo in vstart
+            flush(k - 1)
+            print(io, SubString(str, c.lo, thisind(str, c.hi)), "\e[0m")
+            col += c.w
+            print(io, "\e[", col, "G")
+            seg, unsure = k + 1, false
+            k += 1
+            continue
+        end
+        if quiet[k]
+            j = k
+            while j < n && quiet[j + 1]; j += 1; end
+            if j == n
+                flush(k - 1); seg = n + 1
+                break
+            end
+            run = sum(cs[i].w for i in k:j)
+            move = 3 + ndigits(col + run)
+            # Faces still open across the run are closed and opened again.
+            open = k > 1 && !isempty(faces[k - 1]) && !isempty(faces[j + 1])
+            if run > move + (open ? 16 : 0)
+                flush(k - 1)
+                col += run
+                print(io, "\e[", col, "G")
+                seg, unsure = j + 1, false
+            else
+                col += run
+            end
+            k = j + 1
+            continue
+        end
+        if pin[k] && unsure
+            flush(k - 1)
+            print(io, "\e[", col, "G")
+            unsure = false
+        end
+        unsure |= unsure_width(str, c)
+        col += c.w
+        k += 1
+    end
+    flush(n)
     nothing
+end
+
+"Do these faces, merged, draw nothing on a space?"
+function invisible(fs::Vector{Any})
+    f = StyledStrings.getface(fs)
+    f.background == StyledStrings.getface().background &&
+        f.inverse !== true && f.underline in (false, nothing) && f.strikethrough !== true
+end
+
+"""Might the terminal draw this cell other than `textwidth` measured it? Not
+for ASCII, Latin-1, general punctuation, nor the box-drawing and block
+characters every border is drawn in; anything else might be, and any grapheme
+of more than one character is."""
+function unsure_width(str::String, c::Cell)
+    ch = str[c.lo]
+    nextind(str, c.lo) > c.hi || return true
+    u = UInt32(ch)
+    !(u < 0x100 || 0x2000 <= u <= 0x206f || 0x2500 <= u <= 0x259f)
 end
 
 """A row with each tab a space, as `rowwidth` measured it: one byte for one,
@@ -229,10 +334,10 @@ something else (a reattach)."""
 forget!(s::Screen) = (fill!(s.known, false); s)
 forget!(s::Screen, line::Int) = (1 <= line <= length(s.known) && (s.known[line] = false); s)
 
-"The bytes `writerow` writes `r` as, with colour."
+"The bytes `writerow` writes `r` as on a blank line, with colour."
 function rowbytes(r::AbstractString)
     io = IOBuffer()
-    writerow(IOContext(io, :color => true), r)
+    writerow(IOContext(io, :color => true), r; blank = true)
     take!(io)
 end
 
@@ -254,8 +359,9 @@ frees whatever link markers were on it. When too many lines changed (see
 only where the terminal agrees with `textwidth` on every character before
 them, and where nothing written over was a link, whose marker only a delete
 frees; a whole line is exact up to the first character the terminal measures
-otherwise, as every frame already is. What it saves is a few hundred bytes a
-key against the two or three lines a key changes.
+otherwise, and from the next [`pinned`](@ref) edge or skipped run of spaces on
+(see [`writerow`](@ref)), as every frame is. What it would save is a few
+hundred bytes a key against the few lines such a key changes.
 """
 function frame_bytes!(scr::Screen, rows::AbstractVector{<:AbstractString},
                       title::AbstractString = "",
