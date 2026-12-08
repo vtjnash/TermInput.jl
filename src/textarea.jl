@@ -168,7 +168,7 @@ function framed(v::TextArea, w::Int, h::Union{Nothing,Int})
     _, v.top, _ = listwindow(length(rows), crow, v.top, bh)
 
     out = Row[b.head(v.title)]
-    for l in rowwraplines(v.note, b.iw)
+    for l in rowwraplines(v.note, b.iw; hang = true)
         push!(out, b.row(l, b.chrome.quiet))
     end
     push!(out, b.row(""))

@@ -145,6 +145,19 @@ end
     @test String.(vw) == ["a", "\e[1mxxxxxx", "b"]
     # Lines, each wrapped; a newline is on no row.
     @test String.(rowwraplines("one two\nthree", 4)) == ["one", "two", "thre", "e"]
+    # With `hang`, a wrapped line goes on under its text: under a label set
+    # off by two spaces, a bullet, an indent - and back at the margin for a
+    # line with none, or a "label" so wide it would leave no room to wrap.
+    @test String.(rowwraplines("head  one two three", 14; hang = true)) ==
+          ["head  one two", "      three"]
+    @test String.(rowwraplines("y runs  one two three", 16; hang = true)) ==
+          ["y runs  one two", "        three"]
+    @test String.(rowwraplines("• one two three", 10; hang = true)) == ["• one two", "  three"]
+    @test String.(rowwraplines("    one two three", 12; hang = true)) == ["    one two", "    three"]
+    @test String.(rowwraplines("one two three", 8; hang = true)) == ["one two", "three"]
+    @test String.(rowwraplines("one two  three four", 10; hang = true)) ==
+          String.(rowwraplines("one two  three four", 10))
+    @test String.(rowwraplines("a  short", 20; hang = true)) == ["a  short"]
     @test String.(TermInput.rowlines(faced("a\n\nb", b))) == ["a", "", "b"]
     @test out(TermInput.rowlines(faced("a\nb", b))[2]) == out(faced("b", b))
     # Nothing lost or gained by a wrap but the spaces it broke at.
@@ -1081,6 +1094,15 @@ end
     q3 = Confirm("Quit", "a draft\nand a stash")
     ls = split(unescaped(screen(render(q3, 60, 10))), "\n")
     @test length(ls) == 10 && count(l -> occursin("a draft", l) || occursin("and a stash", l), ls) == 2
+    # A vector in the note is a paragraph, set off by a blank line, and an
+    # empty one is left out with its blank line, like an empty row.
+    @test Confirm("t", ["a", ["b", "c"], String[], ["", "d"]]).note == "a\n\nb\nc\n\nd"
+    @test Confirm("t", [["a"], "b"]).note == "a\n\nb"
+    # A row of air between the note and the border, above and below; none
+    # where there is no note, which is the box at its smallest.
+    ls = split(unescaped(screen(render(Confirm("Quit", "a draft"), 40))), "\n")
+    @test length(ls) == 6 && !occursin(r"\w", ls[2]) && occursin("a draft", ls[3]) &&
+          !occursin(r"\w", ls[4])
 end
 
 @testset "the two widgets differ in exactly four places" begin

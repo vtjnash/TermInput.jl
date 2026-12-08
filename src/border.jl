@@ -266,9 +266,26 @@ lines: a string as it is, or a vector of rows joined, the empty ones left out -
 so a caller can write a row that only sometimes has something in it as `""`
 rather than building the list conditionally. Every widget takes its `note` this
 way, and a note keeps the faces it was given.
+
+An element that is itself a vector is a paragraph: its rows, set off from the
+rest by a blank line. A paragraph with nothing in it is left out like an empty
+row, blank line and all, so one that only sometimes says something is written
+the same way as a row that does.
 """
 notetext(s::AbstractString) = row(s)
 function notetext(v::AbstractVector)
-    rs = [row(r) for r in v if !isempty(r)]
-    isempty(rs) ? row("") : rowcat(foldl((a, b) -> rowcat(a, "\n", b), rs))
+    paras, run = Vector{Row}[], Row[]
+    for r in v
+        if r isa AbstractVector
+            isempty(run) || (push!(paras, run); run = Row[])
+            p = Row[row(x) for x in r if !isempty(x)]
+            isempty(p) || push!(paras, p)
+        elseif !isempty(r)
+            push!(run, row(r))
+        end
+    end
+    isempty(run) || push!(paras, run)
+    isempty(paras) && return row("")
+    join1(rs, sep) = foldl((a, b) -> rowcat(a, sep, b), rs)
+    join1([join1(p, "\n") for p in paras], "\n\n")
 end

@@ -436,8 +436,36 @@ function rowlines(s::AbstractString)
 end
 
 """
-    rowwraplines(s, w) -> Vector{Row}
+    rowwraplines(s, w; hang = false) -> Vector{Row}
 
 The rows of a note in a box `w` wide: each of its lines, wrapped.
+
+With `hang`, a wrapped line goes on under where its text starts rather than
+back at the margin, so a fact that takes two rows still reads as one: under a
+bullet (`• `, `· `, `- `), under the value of a `label  value` line - a label
+of a few words, then two spaces or more - and under any indent the line
+already has. See [`hangcol`](@ref).
 """
-rowwraplines(s::AbstractString, w::Int) = Row[r for l in rowlines(s) for r in rowwrap(l, w)]
+rowwraplines(s::AbstractString, w::Int; hang::Bool = false) =
+    Row[r for l in rowlines(s) for r in (hang ? rowwraphang(l, w) : rowwrap(l, w))]
+
+"""
+    hangcol(s, w) -> Int
+
+The column a wrapped line of `s` hangs at in a box `w` wide: past its indent,
+and past a bullet or a short label set off by two spaces or more. 0 for a line
+with none of them, and for one whose hang would leave less than half the box to
+wrap in, which is a sentence that happens to have two spaces in it.
+"""
+function hangcol(s::AbstractString, w::Int)
+    m = match(r"^ *(?:[•·‣▸*-] +|\S(?:[^ ]| (?! )){0,15}?  +)?", String(s))
+    c = m === nothing ? 0 : textwidth(m.match)
+    2c > w ? 0 : c
+end
+
+function rowwraphang(l::Row, w::Int)
+    c = hangcol(l, w)
+    (c == 0 || rowwidth(l) <= w) && return rowwrap(l, w)
+    rs = rowwrap(rowtail(l, rowwidth(l) - c), w - c)
+    Row[i == 1 ? rowcat(rowhead(l, c), r) : rowcat(" "^c, r) for (i, r) in enumerate(rs)]
+end

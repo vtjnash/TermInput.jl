@@ -113,7 +113,7 @@ function framed(v::LineInput, w::Int, h::Union{Nothing,Int})
     b = dialogbox(w; width = v.maxwidth)
     line = curline(v.buf)
     out = Row[b.top(), b.row(v.title, b.chrome.strong), b.row("")]
-    for l in rowwraplines(v.note, b.iw)
+    for l in rowwraplines(v.note, b.iw; hang = true)
         push!(out, b.row(l, b.chrome.quiet))
     end
     f, fc = field(line, v.buf.col, b.iw - 2)

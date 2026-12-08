@@ -278,7 +278,7 @@ function framed(c::Choice, w::Int, h::Union{Nothing,Int})
     c.sel, c.top, win = listwindow(hs, c.sel, c.top, bh)
 
     out = Row[b.head(c.title)]
-    notes = isempty(c.note) ? Row[] : rowwraplines(c.note, b.iw)
+    notes = isempty(c.note) ? Row[] : rowwraplines(c.note, b.iw; hang = true)
     for l in notes
         push!(out, b.row(l, ch.quiet))
     end
@@ -465,8 +465,14 @@ render(c::Confirm, w::Int) = render(c, w, nothing)
 function render(c::Confirm, w::Int, h::Union{Nothing,Int})
     b = dialogbox(w; width = c.maxwidth)
     out = Row[b.head(c.title)]
-    for l in (isempty(c.note) ? Row[] : rowwraplines(c.note, b.iw))
-        push!(out, b.row(l, b.chrome.quiet))
+    # A row of air above and below what is at stake: a question is read
+    # once, closely, and a box packed edge to edge is read as a wall.
+    if !isempty(c.note)
+        push!(out, b.row(""))
+        for l in rowwraplines(c.note, b.iw; hang = true)
+            push!(out, b.row(l, b.chrome.quiet))
+        end
+        push!(out, b.row(""))
     end
     push!(out, b.foot())
     push!(out, b.hint(c.hint))
