@@ -935,6 +935,14 @@ end
     @test matches(c) == [4]
     handle!(c, C_W)
     @test query(c) == "" && length(matches(c)) == 4
+    # Spaces are no part of the match, on either side - but a query does not
+    # run from an option into the line under it.
+    sp = Choice("Labels", "", ["needs tests", "needs-docs", "build\n  under it"])
+    query!(sp, "needstests"); @test matches(sp) == [1]
+    query!(sp, "NEEDS TESTS"); @test matches(sp) == [1]
+    query!(sp, "needs t e"); @test matches(sp) == [1]
+    query!(sp, "underit"); @test matches(sp) == [3]
+    query!(sp, "buildunder"); @test isempty(matches(sp))
     query!(c, "zzz")
     @test isempty(matches(c)) && selected(c) == 0 && picked(c, 13) == 0
     query!(c, "")

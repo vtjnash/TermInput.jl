@@ -177,15 +177,28 @@ put in the query, and `lowercase` throws on - stays the byte it was."""
 fold(s::AbstractString) = map(ch -> isvalid(ch) ? lowercase(ch) : ch, s)
 
 """
+    unspaced(s) -> String
+
+`s` folded, and without the spaces in a line - every blank but the line break,
+so a query cannot run from an option into the line under it. What the query
+and the options are compared as: `needstests` finds `needs tests`, and a list
+whose space key is the host's (a list of boxes, say) can still be narrowed to
+a label with one in it. A query with spaces finds what it did before, and
+whatever was spelled without them.
+"""
+unspaced(s::AbstractString) = filter(ch -> ch == '\n' || !isvalid(ch) || !isspace(ch), fold(s))
+
+"""
     matches(c::Choice) -> Vector{Int}
 
 The options the query leaves showing, as indices into `labels`: those whose
-label, lines under it included, holds the query, ignoring case and faces.
+label, lines under it included, holds the query, ignoring case, faces and the
+spaces on either side ([`unspaced`](@ref)).
 """
 function matches(c::Choice)
-    q = fold(query(c))
+    q = unspaced(query(c))
     isempty(q) && return collect(eachindex(c.labels))
-    Int[i for (i, l) in enumerate(c.labels) if occursin(q, fold(String(l)))]
+    Int[i for (i, l) in enumerate(c.labels) if occursin(q, unspaced(String(l)))]
 end
 
 """

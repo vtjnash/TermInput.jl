@@ -46,7 +46,8 @@ what picking *does* stays the host's too.
 ## The picker and the question
 
 A `Choice` is a list in a box with a `LineInput` at its head. Typing narrows
-the list - by the lines under an option as well as the option - and the query
+the list - by the lines under an option as well as the option, ignoring case
+and spaces, so `needstests` finds `needs tests` - and the query
 edits with every key a `LineInput` has. `↑`/`↓` and `^p`/`^n` move the cursor
 an option at a time, and an option of several lines stays whole in the box
 (`listwindow`, which is exported for a host's own lists, with `listmove` for
