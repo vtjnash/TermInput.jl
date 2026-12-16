@@ -2098,11 +2098,15 @@ end
         @test length(rs) == 3
         @test all(r -> r.src == p, rs)
         @test [r.first for r in rs] == [true, false, false]
-        # A line in a list starts behind its marker, and that is in its `src`.
+        # A line in a list starts behind its marker, and that is in its `src`
+        # as it is written, not as it is drawn: a copy pastes as markdown.
         rs = drawn("- " * p, 24)
-        @test all(r -> r.src == "• " * p, rs) && rs[1].first && !rs[2].first
+        @test all(r -> r.src == "- " * p, rs) && rs[1].first && !rs[2].first
         rs = drawn("> " * p, 24)
-        @test all(r -> r.src == "│ " * p, rs)
+        @test all(r -> r.src == "> " * p, rs)
+        @test [r.src for r in drawn("- a\n  - b\n- c")] == ["- a", "  - b", "- c"]
+        @test [r.src for r in drawn("9. a\n10. b")] == ["9. a", "10. b"]
+        @test [r.src for r in drawn("> - a\n> - b")] == ["> - a", "> - b"]
         # Blank rows are lines of their own.
         rs = drawn("a\n\nb")
         @test [(r.src, r.first) for r in rs] == [("a", true), ("", true), ("b", true)]

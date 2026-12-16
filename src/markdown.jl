@@ -407,13 +407,17 @@ end
 
 """The rows of a block drawn `pw` columns in from the left: the first behind
 `first`, the rest behind `rest`, and a row's `src` the line it starts behind
-the prefix it starts behind - what a copy of that line would have in it."""
+the prefix it starts behind as it would be written - `wfirst` and `wrest`,
+the drawn ones unless given. A copy of a list is `- a`, not `• a`: the drawn
+mark is a glyph of the style's, and pasted anywhere that reads markdown it is
+a paragraph that begins with a bullet."""
 function prefixed!(out::Vector{MDRow}, rows::Vector{MDRow}, first::AbstractString,
-                   rest::AbstractString)
+                   rest::AbstractString, wfirst::AbstractString = String(first),
+                   wrest::AbstractString = String(rest))
     src = ""
     for (k, r) in enumerate(rows)
         p = k == 1 ? first : rest
-        r.first && (src = String(rstrip(string(String(p), r.src))))
+        r.first && (src = String(rstrip(string(k == 1 ? wfirst : wrest, r.src))))
         push!(out, MDRow(rowcat(p, r.text), src, r.first))
     end
     out
@@ -541,7 +545,9 @@ function block!(out::Vector{MDRow}, l::Markdown.List, w::Int, ctx::Ctx)
         rows = blocks!(MDRow[], item, max(1, w - mw), inner; loose)
         isempty(rows) && push!(rows, blank(max(1, w - mw)))
         k > 1 && loose && push!(out, blank(w))
-        prefixed!(out, rows, styled(marker, ordered ? ctx.st.number : ctx.st.marker), " "^mw)
+        written = ordered ? string(l.ordered + k - 1, ". ") : "- "
+        prefixed!(out, rows, styled(marker, ordered ? ctx.st.number : ctx.st.marker), " "^mw,
+                  written, " "^textwidth(written))
     end
     out
 end
@@ -552,7 +558,7 @@ function block!(out::Vector{MDRow}, q::Markdown.BlockQuote, w::Int, ctx::Ctx)
     bar = styled("│ ", ctx.st.blockquote)
     rows = blocks!(MDRow[], q.content, max(1, w - 2), ctx)
     isempty(rows) && push!(rows, blank(max(1, w - 2)))
-    prefixed!(out, rows, bar, bar)
+    prefixed!(out, rows, bar, bar, "> ", "> ")
 end
 
 "The style an admonition of `category` is drawn in: its own, or `note`'s."
@@ -571,7 +577,7 @@ function block!(out::Vector{MDRow}, a::Markdown.Admonition, w::Int, ctx::Ctx)
     rows = wrapped!(MDRow[], Run[Run(title, with(Face[], st))], max(1, w - 2))
     body = blocks!(MDRow[], a.content, max(1, w - 2), ctx)
     isempty(body) || append!(rows, body)
-    prefixed!(out, rows, bar, bar)
+    prefixed!(out, rows, bar, bar, "> ", "> ")
 end
 
 """A footnote's definition, as a paragraph led by its reference and a colon.
