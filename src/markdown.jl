@@ -117,19 +117,71 @@ end
 footref(st::MarkdownStyle, id::AbstractString) = replace(st.footnote_ref, "%s" => id)
 
 """
-    MDRow(text, src, first)
+    MDRow(text, src, first, written = src, fence = "")
 
 One row of rendered markdown. `text` is what prints: a [`Row`](@ref) exactly
 the width asked for, in the style's faces. `src` is the line it came from as it
-was written, plain and with nothing wrapped, and `first` says whether this row is where that
-line starts - so the rows of a paragraph wrapped over three are one `src`, and
-`first` on the first. A copy of a range of rows is the `src` of each row that
-is `first`, or of the first row in the range.
+is drawn, plain and with nothing wrapped, and `first` says whether this row is
+where that line starts - so the rows of a paragraph wrapped over three are one
+`src`, and `first` on the first. A row is a piece of its `src` character for
+character, which is what a host maps a column of it back into the line by.
+
+`written` is the same line as it would be written: a list's `- ` where `src`
+has the style's bullet, a quote's `> ` for its bar, a heading's `#`s, and the
+`**` round a bold span and the rest of the markup the row does not draw. A
+copy of a range of rows is the `written` of each row that is `first`, or of
+the first row in the range, put together by [`copytext`](@ref).
+
+`fence` is, on a row of a code block, the line that opens the block as it would
+be written - three backticks and the language, behind whatever list or quote
+it is in - and empty everywhere else. The fences are not drawn, so they are no
+row's line; `copytext` puts them back round a block that a copy goes outside of.
 """
 struct MDRow
     text::Row
     src::String
     first::Bool
+    written::String
+    fence::String
+end
+MDRow(text, src, first) = MDRow(text, src, first, src, "")
+
+"""
+    copytext(lines) -> String
+
+A copy of rows, from the `(written, fence)` of each line it covers, in
+order: the lines one to a line, and the fences of a code block round its lines
+when the copy has anything outside that block - so a paragraph and the code
+under it paste as the markdown they were written as. A copy that is all inside
+one block is its code alone, without the fences or the prefix of a list or
+quote it stands in: what was wanted was the code.
+"""
+function copytext(lines::AbstractVector{<:Tuple{AbstractString,AbstractString}})
+    isempty(lines) && return ""
+    f1 = lines[1][2]
+    if !isempty(f1) && all(l -> l[2] == f1, lines)
+        n = something(findfirst(c -> c == '`' || c == '~', f1), 1) - 1
+        return join((length(s) > n ? s[nextind(s, 0, n + 1):end] : "" for (s, _) in lines), "\n")
+    end
+    out, i = String[], 1
+    while i <= length(lines)
+        s, f = lines[i]
+        if isempty(f)
+            push!(out, s); i += 1; continue
+        end
+        j = i
+        while j < length(lines) && lines[j + 1][2] == f
+            j += 1
+        end
+        n = something(findfirst(c -> c == '`' || c == '~', f), 1) - 1
+        # The close stands where the block's lines do: under a list's
+        # marker, which only the opening line has, and inside any quote.
+        close = string(map(c -> c == '>' ? '>' : ' ', first(f, n)),
+                       match(r"^(`+|~+)", f[nextind(f, 0, n + 1):end]).match)
+        push!(out, String(f)); append!(out, (String(l[1]) for l in lines[i:j])); push!(out, close)
+        i = j + 1
+    end
+    join(out, "\n")
 end
 
 """
@@ -200,11 +252,15 @@ end
 
 # --- runs -------------------------------------------------------------------
 
-"A piece of text and the styles it is in, outermost first."
+"""A piece of text and the styles it is in, outermost first. `mark` is
+markup as it was written that is not drawn - the `**` round a bold span -
+and is in the line's `src` after `text`; a run of a mark alone has no text."""
 struct Run
     text::String
     styles::Vector{Face}
+    mark::String
 end
+Run(text::AbstractString, styles::Vector{Face}) = Run(String(text), styles, "")
 
 const Line = Vector{Run}
 
@@ -226,7 +282,10 @@ function emit(line::Line)
     Row(String(take!(io)), anns)
 end
 
+"A line as it is drawn, without its faces."
 plaintext(line::Line) = join(r.text for r in line)
+"A line as it was written: its text, and the marks that are not drawn."
+writtentext(line::Line) = join(r.text * r.mark for r in line)
 runwidth(line::Line) = sum((textcols(r.text) for r in line); init = 0)
 
 """Wrap a line of runs to rows `w` columns wide: at the last space that fits,
@@ -288,6 +347,24 @@ inline!(lines::Vector{Line}, xs::AbstractVector, ctx::Ctx, stack) =
 addrun!(lines::Vector{Line}, s::AbstractString, stack) =
     (isempty(s) || push!(lines[end], Run(String(s), stack)); nothing)
 
+"Markup as it was written, which a copy has and the row does not draw."
+addmark!(lines::Vector{Line}, s::AbstractString) =
+    (push!(lines[end], Run("", Face[], String(s))); nothing)
+
+"""Inline content between two marks as written: the marks go in the `src`
+of the line each falls on, so a span a line break cuts is closed on one
+line and opened on the next, as it would have to be written."""
+function marked!(f, lines::Vector{Line}, open::AbstractString, close::AbstractString)
+    addmark!(lines, open)
+    n = length(lines)
+    f()
+    for k in n:length(lines)
+        k > n && pushfirst!(lines[k], Run("", Face[], String(open)))
+        k < length(lines) && push!(lines[k], Run("", Face[], String(close)))
+    end
+    addmark!(lines, close)
+end
+
 """Text, where a newline is a line break when `breaks` asks for one or the line
 ends in two spaces or a backslash, and a space otherwise. The indent of the
 line after a break is not part of what was written."""
@@ -312,29 +389,37 @@ function inline!(lines::Vector{Line}, s::AbstractString, ctx::Ctx, stack)
 end
 
 inline!(lines::Vector{Line}, x::Markdown.Bold, ctx::Ctx, stack) =
-    inline!(lines, x.text, ctx, with(stack, ctx.st.bold))
+    marked!(() -> inline!(lines, x.text, ctx, with(stack, ctx.st.bold)), lines, "**", "**")
 inline!(lines::Vector{Line}, x::Markdown.Italic, ctx::Ctx, stack) =
-    inline!(lines, x.text, ctx, with(stack, ctx.st.italic))
+    marked!(() -> inline!(lines, x.text, ctx, with(stack, ctx.st.italic)), lines, "*", "*")
 """A link, as its label - and its url after it in brackets, when the style has
-a face for one."""
+a face for one. Its `src` is the link as written, `[label](url)`, unless the
+url is drawn, which a copy has already."""
 function inline!(lines::Vector{Line}, x::Markdown.Link, ctx::Ctx, stack)
-    inline!(lines, x.text, ctx, with(stack, ctx.st.link))
     u = ctx.st.url
     if u !== nothing && !isempty(x.url)
+        inline!(lines, x.text, ctx, with(stack, ctx.st.link))
         addrun!(lines, " ", stack)
         addrun!(lines, string("(", x.url, ")"), with(stack, u))
+    else
+        marked!(() -> inline!(lines, x.text, ctx, with(stack, ctx.st.link)),
+                lines, "[", string("](", x.url, ")"))
     end
     nothing
 end
-inline!(lines::Vector{Line}, x::Markdown.Image, ctx::Ctx, stack) =
+function inline!(lines::Vector{Line}, x::Markdown.Image, ctx::Ctx, stack)
+    addmark!(lines, "![")
     addrun!(lines, x.alt, with(stack, ctx.st.link))
+    addmark!(lines, string("](", x.url, ")"))
+end
 inline!(lines::Vector{Line}, ::Markdown.LineBreak, ctx::Ctx, stack) =
     (push!(lines, Run[]); nothing)
 inline!(lines::Vector{Line}, x::Markdown.LaTeX, ctx::Ctx, stack) =
     addrun!(lines, string('$', x.formula, '$'), with(stack, ctx.st.latex))
 @static if isdefined(Markdown, :Strikethrough)
     inline!(lines::Vector{Line}, x::Markdown.Strikethrough, ctx::Ctx, stack) =
-        inline!(lines, x.text, ctx, with(stack, ctx.st.strike))
+        marked!(() -> inline!(lines, x.text, ctx, with(stack, ctx.st.strike)),
+                lines, "~~", "~~")
 end
 @static if isdefined(Markdown, :HTMLInline)
     inline!(lines::Vector{Line}, x::Markdown.HTMLInline, ctx::Ctx, stack) =
@@ -382,9 +467,10 @@ end
 """Rows of a line of runs wrapped at `w`, each padded to it: the line's text
 is every row's `src`, and the first row is its `first`."""
 function wrapped!(out::Vector{MDRow}, line::Line, w::Int; hard::Bool = false,
-                  src::String = String(rstrip(plaintext(line))))
+                  src::String = String(rstrip(plaintext(line))),
+                  written::String = String(rstrip(writtentext(line))))
     for (k, row) in enumerate(wraprun(line, w; hard))
-        push!(out, MDRow(rowpad(emit(row), w), src, k == 1))
+        push!(out, MDRow(rowpad(emit(row), w), src, k == 1, written, ""))
     end
     out
 end
@@ -414,11 +500,20 @@ a paragraph that begins with a bullet."""
 function prefixed!(out::Vector{MDRow}, rows::Vector{MDRow}, first::AbstractString,
                    rest::AbstractString, wfirst::AbstractString = String(first),
                    wrest::AbstractString = String(rest))
-    src = ""
+    src = written = ""
     for (k, r) in enumerate(rows)
         p = k == 1 ? first : rest
-        r.first && (src = String(rstrip(string(k == 1 ? wfirst : wrest, r.src))))
-        push!(out, MDRow(rowcat(p, r.text), src, r.first))
+        w = k == 1 ? wfirst : wrest
+        if r.first
+            src = String(rstrip(string(String(p), r.src)))
+            # A code block's lines stand behind the continuation; a list's
+            # marker, when the block opens the item, goes on its fence.
+            written = String(rstrip(string(isempty(r.fence) ? w : wrest, r.written)))
+        end
+        # One block is one fence, the one its first row opens with.
+        fence = isempty(r.fence) ? "" :
+                k > 1 && rows[k - 1].fence == r.fence ? out[end].fence : string(w, r.fence)
+        push!(out, MDRow(rowcat(p, r.text), src, r.first, written, fence))
     end
     out
 end
@@ -437,7 +532,7 @@ end
 function block!(out::Vector{MDRow}, h::Markdown.Header{l}, w::Int, ctx::Ctx) where {l}
     st = (ctx.st.h1, ctx.st.h2, ctx.st.h3, ctx.st.h4, ctx.st.h5, ctx.st.h6)[clamp(l, 1, 6)]
     for line in inlines(h.text, ctx, with(Face[], st))
-        wrapped!(out, line, w)
+        wrapped!(out, line, w; written = string("#"^l, ' ', rstrip(writtentext(line))))
     end
     out
 end
@@ -507,12 +602,14 @@ function block!(out::Vector{MDRow}, c::Markdown.Code, w::Int, ctx::Ctx)
     cb = ctx.st.codeblock
     inner = max(1, w - 3)
     lines, srcs = codelines(c.code, c.language, ctx.st, with(Face[], cb))
+    longest = maximum((length(m.match) for m in eachmatch(r"^ {0,3}`{3,}"m, c.code)); init = 2)
+    fence = string("`"^(longest + 1), c.language)
     for (line, src) in zip(lines, srcs)
         for (k, row) in enumerate(wraprun(line, inner; hard = true))
             fill = max(0, inner - runwidth(row))
             base = with(Face[], cb)
             text = rowcat("  ", emit(vcat(Run(" ", base), row, Run(" "^fill, base))))
-            push!(out, MDRow(rowpad(text, w), rstrip(src), k == 1))
+            push!(out, MDRow(rowpad(text, w), rstrip(src), k == 1, rstrip(src), fence))
         end
     end
     out
@@ -664,6 +761,7 @@ function block!(out::Vector{MDRow}, t::Markdown.Table, w::Int, ctx::Ctx)
     cells = [[k <= length(r) ? cell(r[k], i == 1) : Run[] for k in 1:n]
              for (i, r) in enumerate(t.rows)]
     srcs = [string("| ", join((rstrip(plaintext(c)) for c in r), " | "), " |") for r in cells]
+    wrts = [string("| ", join((rstrip(writtentext(c)) for c in r), " | "), " |") for r in cells]
     body = Row[emit(cells[i][k]) for i in 2:length(cells), k in 1:n]
     # The header alone is a table of one row with nothing under its rule, as
     # it was drawn before there were body rows to put there.
@@ -676,7 +774,8 @@ function block!(out::Vector{MDRow}, t::Markdown.Table, w::Int, ctx::Ctx)
     end
     for (k, r) in enumerate(rows)
         o = origin[k]
-        push!(out, MDRow(rowpad(r, w), o == 0 ? "" : srcs[o], o == 0 || origin[k-1] != o))
+        push!(out, MDRow(rowpad(r, w), o == 0 ? "" : srcs[o], o == 0 || origin[k-1] != o,
+                         o == 0 ? "" : wrts[o], ""))
     end
     out
 end
@@ -725,6 +824,7 @@ function markdown_rows(md::Markdown.MD, w::Int; style::MarkdownStyle = MarkdownS
     # Every row is `w` already; this is the guarantee, for the one case that
     # is not - a box or a marker wider than a very narrow width - cut to fit.
     pad || return [MDRow(rowrstrip(rowwidth(r.text) <= w ? r.text : rowfit(r.text, w)),
-                         r.src, r.first) for r in rows]
-    [rowwidth(r.text) == w ? r : MDRow(rowpad(r.text, w), r.src, r.first) for r in rows]
+                         r.src, r.first, r.written, r.fence) for r in rows]
+    [rowwidth(r.text) == w ? r : MDRow(rowpad(r.text, w), r.src, r.first, r.written, r.fence)
+     for r in rows]
 end

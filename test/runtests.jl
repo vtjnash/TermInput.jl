@@ -1935,7 +1935,7 @@ end
 
 @testset "markdown, drawn as rows" begin
     import Markdown
-    import TermInput: MarkdownStyle, MDRow
+    import TermInput: MarkdownStyle, MDRow, copytext
     md(s) = Markdown.parse(s)
     # The rows as they read, and the check every render has to pass: each one
     # exactly the width asked for, whatever went into it.
@@ -1979,7 +1979,7 @@ end
         rs = drawn("**a `b` c**"; style = MarkdownStyle(bold = B, code_tick = D))
         @test occursin("\e[1ma \e[22m\e[2m`\e[22m\e[1mb\e[22m\e[2m`\e[22m\e[1m c\e[22m",
                        ansi(rs[1].text)) broken = VERSION < v"1.12"
-        @test rs[1].src == "a `b` c"
+        @test rs[1].src == "a `b` c" && rs[1].written == "**a `b` c**"
         # A style inside a link is merged over it, and the link goes on after.
         rs = drawn("[x **b** y](u)"; style = MarkdownStyle(link = U, bold = B))
         @test startswith(ansi(rs[1].text), "\e[4mx \e[1mb\e[22m y\e[24m")
@@ -2099,14 +2099,44 @@ end
         @test all(r -> r.src == p, rs)
         @test [r.first for r in rs] == [true, false, false]
         # A line in a list starts behind its marker, and that is in its `src`
-        # as it is written, not as it is drawn: a copy pastes as markdown.
+        # as it is drawn - the row is a piece of it - and in `written` as it
+        # is written, which is what a copy has: it pastes as markdown.
         rs = drawn("- " * p, 24)
-        @test all(r -> r.src == "- " * p, rs) && rs[1].first && !rs[2].first
+        @test all(r -> r.src == "• " * p && r.written == "- " * p, rs)
+        @test rs[1].first && !rs[2].first
         rs = drawn("> " * p, 24)
-        @test all(r -> r.src == "> " * p, rs)
-        @test [r.src for r in drawn("- a\n  - b\n- c")] == ["- a", "  - b", "- c"]
-        @test [r.src for r in drawn("9. a\n10. b")] == ["9. a", "10. b"]
-        @test [r.src for r in drawn("> - a\n> - b")] == ["> - a", "> - b"]
+        @test all(r -> r.src == "│ " * p && r.written == "> " * p, rs)
+        @test [r.written for r in drawn("- a\n  - b\n- c")] == ["- a", "  - b", "- c"]
+        @test [r.written for r in drawn("9. a\n10. b")] == ["9. a", "10. b"]
+        @test [r.written for r in drawn("> - a\n> - b")] == ["> - a", "> - b"]
+        # Inline markup is written, though the row draws none.
+        rs = drawn("a **b** *c* ~~d~~ [e](f) ![g](h.png)")
+        @test rs[1].written == "a **b** *c* ~~d~~ [e](f) ![g](h.png)"
+        @test rs[1].src == rstrip(texts(rs)[1]) == "a b c d e g"
+        # A span a line break cuts is closed and opened again, line by line.
+        @test [r.written for r in drawn("x **a\\\nb** y")] == ["x **a**", "**b** y"]
+        @test [r.written for r in drawn("# One\n\n### *Three*")] == ["# One", "", "### *Three*"]
+        @test [r.src for r in drawn("# One")] == ["One"]
+        @test drawn("| **a** | b |\n|---|---|\n| c | d |")[2].written == "| **a** | b |"
+
+        # A code block's rows carry the fence they were written between, and
+        # behind the list or quote they are in; the rows round it carry none.
+        cp(md, w = 40) = (rs = drawn(md, w); [(r.written, r.fence) for r in rs if r.first])
+        @test cp("a\n\n```julia\nf(x)\n```") ==
+              [("a", ""), ("", ""), ("f(x)", "```julia")]
+        @test cp("- ```\n  x\n  ```")[1] == ("  x", "- ```")
+        @test cp("> ```\n> x\n>\n> y\n> ```") ==
+              [("> x", "> ```"), (">", "> ```"), ("> y", "> ```")]
+        @test cp("````\n```\n````")[1] == ("```", "````")
+        # A copy that goes outside the block has the fences round it; one all
+        # inside it is the code alone, without the list's indent.
+        @test copytext(cp("a\n\n```julia\nf(x)\n```\n\nb")) == "a\n\n```julia\nf(x)\n```\n\nb"
+        @test copytext(cp("a\n\n```julia\nf(x)\ng(x)\n```")[3:4]) == "f(x)\ng(x)"
+        @test copytext(cp("- a\n\n  ```\n  x\n  ```")) == "- a\n\n  ```\n  x\n  ```"
+        @test copytext(cp("- ```\n  x\n\n  y\n  ```")) == "x\n\ny"
+        @test copytext(cp("- ```\n  x\n  ```\n- b")) == "- ```\n  x\n  ```\n- b"
+        @test copytext(cp("> a\n>\n> ```\n> x\n> ```")) == "> a\n>\n> ```\n> x\n> ```"
+        @test copytext(Tuple{String,String}[]) == ""
         # Blank rows are lines of their own.
         rs = drawn("a\n\nb")
         @test [(r.src, r.first) for r in rs] == [("a", true), ("", true), ("b", true)]
