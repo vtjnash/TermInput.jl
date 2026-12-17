@@ -887,7 +887,18 @@ end
     # A tag is not prose and what is between tags is; emphasis is still words,
     # and a name joined by `_` is not, even where the parser read emphasis.
     @test one("<b>teh</b> <span title=\"qqq\">mat</span>") == ["teh"]
-    @test one("_teh_ **teh** parse_args foo_bar_baz") == ["teh", "teh"]
+    @test one("_teh_ **teh** __teh__ parse_args foo_bar_baz") == ["teh", "teh", "teh"]
+    # A tag's attributes may run over lines; a comment and what is inside a
+    # `<script>` or `<pre>` are not prose either.
+    @test isempty(reduce(vcat, misspelt(["<div id=\"qqq\"", "  class=\"zzz\">", "</div>"], W)))
+    @test [length(m) for m in misspelt(["<details>", "<!-- qqq", "zzz -->", "<pre>", "qqq", "</pre>", "teh", "</details>"], W)] ==
+          [0, 0, 0, 0, 0, 0, 1, 0]
+    # A reference definition is drawn as nothing, and a word of it is not
+    # mistaken for the same word written after; a reference link's label is
+    # not drawn either.
+    rd = ["[teh]: https://x.io \"qqq\"", "", "teh [cat][zzz]"]
+    @test [words(l, m) for (l, m) in zip(rd, misspelt(rd, W))] == [[], [], ["teh"]]
+    @test words("cat [teh]: x", only(misspelt(["cat [teh]: x"], W))) == ["teh"]   # inside a paragraph: words
     # Character indices, past a wide character and an accent.
     @test only(misspelt(["日本 éé teh"], W)) == [1:2, 4:5, 7:9]
     # Code blocks: fenced, straight after a paragraph's line too, and closed

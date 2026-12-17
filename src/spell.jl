@@ -40,9 +40,9 @@ The expensive half of [`misspelt`](@ref), a parse of the whole text, which a
 """
 function prose(lines::AbstractVector{<:AbstractString})
     out = Vector{UnitRange{Int}}[UnitRange{Int}[] for _ in lines]
-    text = join(lines, '\n')
+    text = parsable(lines)
     md = try
-        Markdown.parse(fenced(lines); flavor = :github)
+        Markdown.parse(text; flavor = :github)
     catch
         return out              # a parser that throws marks nothing
     end
@@ -61,30 +61,52 @@ function prose(lines::AbstractVector{<:AbstractString})
     out
 end
 
-"""`lines` as the text to parse: as written, but for a fence that closes a
-code block with more backticks or tildes than opened it, which is written as
-the one that opened it. GitHub, after CommonMark, closes a block on a fence
-at least as long, and the stdlib only on one as long - it reads on past it,
-and every line after as code. Only the parse sees the change: where each word
-is, is found in the text as written, and a fence has none."""
-function fenced(lines::AbstractVector{<:AbstractString})
+"""`lines` as the text to parse: as written, but for what GitHub, after
+CommonMark, reads differently from the stdlib.
+
+- A fence that closes a code block with more backticks or tildes than opened
+  it is written as the one that opened it. CommonMark closes a block on a fence
+  at least as long, and the stdlib only on one as long - it reads on past it,
+  and every line after as code.
+- A link reference definition, `[label]: url "title"`, on a line of its own
+  where a paragraph could begin, is left out. GitHub draws nothing for it,
+  and the stdlib, which has no such thing, reads it as a paragraph's words.
+
+Each is written over in spaces to its length, so that every other word is
+where it was written - the walk finds words in this text, not the one typed -
+and a word of a definition is not there to be found in place of one of
+prose."""
+function parsable(lines::AbstractVector{<:AbstractString})
     out = IOBuffer()
     fence = ""                          # the fence a block is open under
+    open = false                        # a paragraph goes on to the next line
     for (i, l) in enumerate(lines)
         i > 1 && write(out, '\n')
         m = match(r"^( {0,3})(`{3,}|~{3,})\s*$", l)
         if !isempty(fence) && m !== nothing && m[2][1] == fence[1] &&
            length(m[2]) >= length(fence)
-            write(out, m[1], fence)
+            write(out, m[1], fence, ' '^(ncodeunits(l) - ncodeunits(m[1]) - ncodeunits(fence)))
             fence = ""
             continue
         end
-        o = match(r"^ {0,3}(`{3,}|~{3,})", l)
-        isempty(fence) && o !== nothing && (fence = String(o[1]))
+        if isempty(fence)
+            if !open && occursin(REFDEF, l)
+                write(out, ' '^ncodeunits(l))
+                continue
+            end
+            o = match(r"^ {0,3}(`{3,}|~{3,})", l)
+            o !== nothing && (fence = String(o[1]))
+            open = isempty(fence) && !isempty(strip(l)) &&
+                   !occursin(r"^ {0,3}#{1,6}(?:\s|$)", l)
+        end
         write(out, l)
     end
     String(take!(out))
 end
+
+# A link reference definition on one line: a label (not a footnote's `^`), a
+# destination, and perhaps a title.
+const REFDEF = r"^ {0,3}\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*(?:<[^>]*>|\S+)(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$"
 
 """
     misspelt(lines, words) -> Vector{Vector{UnitRange{Int}}}
@@ -136,8 +158,10 @@ end
 
 # What is not prose inside a piece the tree calls text: a url, an address, a
 # path or a dotted name - `src/parse.jl`, `e.g`, `and/or` - which is two
-# words only by accident, and an `:emoji:`.
-const NOT_PROSE = r"[A-Za-z][A-Za-z0-9+.-]*://\S*|[\w.+-]+@[\w-]+\.[\w.-]+|[\p{L}\p{N}_~-]+(?:[/.\\][\p{L}\p{N}_~-]+)+|:[a-z0-9_+-]+:"
+# words only by accident, an `:emoji:`, and the label of a reference link,
+# `[text][label]`, which the stdlib has no such thing as and GitHub does not
+# draw.
+const NOT_PROSE = r"\]\[[^\]\n]*\]|[A-Za-z][A-Za-z0-9+.-]*://\S*|[\w.+-]+@[\w-]+\.[\w.-]+|[\p{L}\p{N}_~-]+(?:[/.\\][\p{L}\p{N}_~-]+)+|:[a-z0-9_+-]+:"
 
 # A word, or a login after `@`: letters, apostrophes inside, and digits and
 # underscores so that a name with them in it is one token and skipped whole.
@@ -189,13 +213,21 @@ function findword(w::Walk, tok::AbstractString)
             from = nextind(t, a)
             continue
         end
-        if (before == '_' && pa > 1 && wordchar(at(prevind(t, pa)))) ||
-           (after == '_' && nb < n && wordchar(at(nextind(t, nb))))
+        if (before == '_' && joined(t, pa, -1)) || (after == '_' && joined(t, nb, 1))
             w.at = nb
             return 1:0
         end
         return r
     end
+end
+
+"""Is there more of a name past the run of `_` at `i`, going the way `dir`
+says: `parse_args`. A run with nothing past it is emphasis: `__bold__`."""
+function joined(t::AbstractString, i::Int, dir::Int)
+    while 1 <= i <= ncodeunits(t) && t[i] == '_'
+        i = dir < 0 ? prevind(t, i) : nextind(t, i)
+    end
+    1 <= i <= ncodeunits(t) && wordchar(t[i])
 end
 
 walk!(w::Walk, s::AbstractString) = prose!(w, s)
@@ -224,19 +256,25 @@ end
 end
 @static if isdefined(Markdown, :HTMLBlock)
     # The tags are not prose and what is between them is: the words inside a
-    # `<details>`, which GitHub draws.
+    # `<details>`, which GitHub draws. A tag's attributes may run on over
+    # lines, so the block is read whole.
     function walk!(w::Walk, x::Markdown.HTMLBlock)
-        for l in x.content
-            at = 1
-            for m in eachmatch(r"<[^>]*>", l)
-                prose!(w, SubString(l, at, prevind(l, m.offset)))
-                skip!(w, m.match)
-                at = m.offset + ncodeunits(m.match)
-            end
-            prose!(w, SubString(l, at))
+        s = join(x.content, '\n')
+        at = 1
+        for m in eachmatch(NOT_DRAWN, s)
+            prose!(w, SubString(s, at, prevind(s, m.offset)))
+            skip!(w, m.match)
+            at = m.offset + ncodeunits(m.match)
         end
+        prose!(w, SubString(s, at))
     end
 end
+
+# What in a block of html is not drawn as prose: a comment, a processing
+# instruction, a CDATA section or declaration, everything inside a `<pre>`,
+# `<script>`, `<style>` or `<textarea>`, and a tag. Each of these runs to the
+# end of the block when it is never closed, as CommonMark reads them.
+const NOT_DRAWN = r"<!--.*?(?:-->|\z)|<\?.*?(?:\?>|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z].*?(?:>|\z)|<(pre|script|style|textarea)\b.*?(?:</\1\s*>|\z)|</?[A-Za-z][^>]*>?"si
 
 """Is `w` in one of `words`: as written, in lower case, or without a
 possessive `'s`, with a typographer's apostrophe read as a typist's."""
