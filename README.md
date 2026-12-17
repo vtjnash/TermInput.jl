@@ -514,7 +514,7 @@ own to - and a `maxwidth`, `DIALOG_WIDTH` but for the `TextArea`.
 
 | | |
 |---|---|
-| `TextArea(title, note = ""; initial, hint, maxwidth, focused, filename)` | the composer, `TEXTAREA_HINT` and 100 columns by default; `filename` names the file `$EDITOR` is handed, `message` unless the host knows what kind of text it is |
+| `TextArea(title, note = ""; initial, hint, maxwidth, focused, filename, words)` | the composer, `TEXTAREA_HINT` and 100 columns by default; `filename` names the file `$EDITOR` is handed, `message` unless the host knows what kind of text it is; `words`, a `Vector{Set{String}}`, is what is spelt right, and a word of prose none of them has is drawn in `CHROME[].misspelt` - marked, never corrected, and nothing marked with none |
 | `handle!(ta, k; suspend)` | how the terminal is handed back while `$EDITOR` runs |
 | `LineInput(title, note = ""; initial, hint, maxwidth)` | one line in a box, `LINEINPUT_HINT` |
 | `Choice(title, note, labels; numbered, ranged, filter, horizontal, selected, anchor, hint, maxwidth)` | one of a list, narrowed by a `LineInput` at its head, `CHOICE_HINT`; `picked(c, k)` says which option `↵` or a digit picks, and `click!(c, kind, x, y, at; window)` is the mouse. With `filter = false` a menu, with no query and its letters the host's; `horizontal` moves it with `←`/`→`; `selected` and `select!(c, i)` put the cursor on an option, and `anchor` lights a run to it from the start |
@@ -525,7 +525,7 @@ own to - and a `maxwidth`, `DIALOG_WIDTH` but for the `TextArea`.
 | `ta.focused` | whether a `TextArea` has the keyboard: the terminal's cursor, from `caret`, while it does, and a block in reverse video where the cursor is while it does not. Only there, because it is the one widget a host draws beside something else; a dialog is always the thing that has the keyboard |
 | `v.hint` | those hints, which name only the keys the widget owns; a host has to add its own |
 | `isblank(v)` | whether there is anything in it - what to ask before deciding what escape costs, or whether an empty one may be sent |
-| `CHROME[]` | the faces it is painted in - `strong`, `quiet` and `focus` (a `Choice`'s cursor), StyledStrings `Face`s that end only what they begin - and the `box` it is drawn with, one of `BOXES` |
+| `CHROME[]` | the faces it is painted in - `strong`, `quiet`, `focus` (a `Choice`'s cursor) and `misspelt` (a word a `TextArea` does not know), StyledStrings `Face`s that end only what they begin - and the `box` it is drawn with, one of `BOXES` |
 
 ## Tests
 

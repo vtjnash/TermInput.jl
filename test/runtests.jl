@@ -862,6 +862,52 @@ end
     @test all(cols(l) == 80 for l in ls)
 end
 
+@testset "words no set has are marked, and only in prose" begin
+    import TermInput: misspelt
+    W = [Set(["the", "cat", "sat", "on", "mat", "don't", "GitHub"]), Set(["vtjnash", "julia-bot"])]
+    words(l, rs) = [l[nextind(l, 0, first(r)):nextind(l, 0, last(r))] for r in rs]
+    one(l) = words(l, only(misspelt([l], W)))
+    @test one("The cat sat on teh mat") == ["teh"]
+    # Lower case, a possessive, a typographer's apostrophe, a capital word.
+    @test one("THE cat's mat, don’t GitHub's") == []
+    @test one("Jameson's") == ["Jameson's"]
+    # A login is one word, hyphen and all; an address is not a login.
+    @test one("@vtjnash and @julia-bot and @nobody") == ["and", "and", "@nobody"]
+    @test one("me@example.com") == []
+    # Not prose: code spans, urls, paths, shortcodes, names with digits or
+    # underscores, and a letter alone.
+    @test one("`qqq` ``a ` b`` https://x.io/zzz <https://y.io> src/qq.jl e.g :shipit: x86 qq_rr q") == []
+    # An unclosed backtick is a backtick.
+    @test one("`teh") == ["teh"]
+    # Character indices, past a wide character and an accent.
+    @test only(misspelt(["日本 éé teh"], W)) == [1:2, 4:5, 7:9]
+    # Code blocks: fenced, to a fence as long, and indented after a blank line.
+    ls = ["teh", "```julia", "teh", "``", "teh", "````", "teh", "", "    teh", "    teh", "teh"]
+    @test [isempty(m) for m in misspelt(ls, W)] ==
+          [false, true, true, true, true, true, false, true, true, true, false]
+    @test [isempty(m) for m in misspelt(["cat", "    teh"], W)] == [true, false]
+    # Nothing to know words by marks nothing.
+    @test misspelt(["teh"], Set{String}[]) == [UnitRange{Int}[]]
+
+    # Drawn in `CHROME[].misspelt`, on every row a word was cut over, and not
+    # where the cursor is still typing one.
+    F = Face(foreground = SimpleColor(:red))
+    marks(r) = [r.string[a.region] for a in Base.annotations(r) if a.value == F]
+    old = CHROME[]
+    try
+        CHROME[] = merge(old, (misspelt = F,))
+        ta = TextArea("t"; initial = "teh cat sat on mat abcdefgh wrod", words = W)
+        rows = render(ta, 30, 10)
+        m = reduce(vcat, marks.(rows))
+        @test length(m) == 3 && m[1] == "teh" && m[2] * m[3] == "abcdefgh"
+        handle!(ta, Int(' '))
+        @test "wrod" in reduce(vcat, marks.(render(ta, 30, 10)))
+        @test isempty(reduce(vcat, marks.(render(TextArea("t"; initial = "teh x"), 30, 10))))
+    finally
+        CHROME[] = old
+    end
+end
+
 @testset "the line input" begin
     p = LineInput("where to", "a path, or nothing to stay here")
     for c in "/usr/local/lib"; handle!(p, keycode(c)); end
@@ -1192,7 +1238,8 @@ end
     @test startswith(ansi(b.row("x")), string(" "^b.pad, ansi(faced(string(boxstyle().mid.left), CHROME[].quiet))))
     # The rows a widget draws are painted in the weights its border was, so a
     # box given weights of its own is one box and not two.
-    plain = (strong = Face(), quiet = Face(), focus = Face(), box = BOXES.ROUNDED)
+    plain = (strong = Face(), quiet = Face(), focus = Face(), misspelt = Face(),
+             box = BOXES.ROUNDED)
     @test dialogbox(80; chrome = plain).chrome === plain
     old = CHROME[]
     try

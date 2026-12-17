@@ -57,7 +57,8 @@ instead of the key hints - a host's answer to what just happened, cleared by the
 next keystroke - and `hint` is those key hints, which a host has to add its own
 keys to, since the widget does not know what they are. `focused` is whether it
 has the terminal's cursor or a block where the cursor would be; see the
-constructor.
+constructor. `words` is the sets of words it knows, and every other word is
+drawn in `CHROME[].misspelt`; see [`misspelt`](@ref).
 """
 mutable struct TextArea
     title::Row
@@ -69,6 +70,7 @@ mutable struct TextArea
     maxwidth::Int            # the widest the box is drawn, however wide the screen
     focused::Bool            # does it have the keyboard? see `render`
     filename::String         # what the file `\$EDITOR` is handed is called
+    words::Vector{Set{String}}  # what is spelt right; none marks nothing
 end
 
 """
@@ -106,15 +108,21 @@ title.
                for a git merge message, say, which is how an editor picks its
                filetype; see [`compose_external`](@ref). The default has no
                suffix and claims no kind
+  * `words`    the words it knows, as sets - a dictionary, the names of
+               the people being written to, a user's own - and a word none of
+               them has is marked where it is written; see [`misspelt`](@ref).
+               None, the default, marks nothing. Kept as given, so a set the
+               host fills later is read at the next frame
 
 How the terminal is handed back while `\$EDITOR` runs is not the widget's: it is
 given with the key, to [`handle!`](@ref).
 """
 TextArea(title, note = ""; initial::AbstractString = "",
          hint::AbstractString = TEXTAREA_HINT, maxwidth::Int = 100,
-         focused::Bool = true, filename::AbstractString = "message") =
+         focused::Bool = true, filename::AbstractString = "message",
+         words::Vector{Set{String}} = Set{String}[]) =
     TextArea(row(title), notetext(note), TextBuffer(initial), 1, "", String(hint),
-             maxwidth, focused, String(filename))
+             maxwidth, focused, String(filename), words)
 
 text(v::TextArea) = text(v.buf)
 
@@ -161,7 +169,8 @@ caret(v::TextArea, w::Int) = last(framed(v, w, nothing))
 
 function framed(v::TextArea, w::Int, h::Union{Nothing,Int})
     b = dialogbox(w; width = v.maxwidth)
-    rows, crow, ccol = bufferrows(v.buf, b.iw)
+    rows, crow, ccol, starts = bufferspans(v.buf, b.iw)
+    marks = spelling(v)
     # Rows of text inside the box: what the screen leaves, or at its own
     # height as many as are written, and three at the least either way.
     bh = max(3, h === nothing ? length(rows) : h - 8)
@@ -175,6 +184,10 @@ function framed(v::TextArea, w::Int, h::Union{Nothing,Int})
     k = 0
     for i in v.top:(v.top + bh - 1)
         line = i <= length(rows) ? row(rows[i]) : row("")
+        if i <= length(rows)
+            (l, from) = starts[i]
+            isempty(marks[l]) || (line = marked(line, from, marks[l], b.chrome.misspelt))
+        end
         # The terminal's cursor where the keys are, and a block where they are
         # not. A host that draws this beside something else - a composer next
         # to the diff it is about - has one cursor to give, and gives it to the
@@ -190,6 +203,17 @@ function framed(v::TextArea, w::Int, h::Union{Nothing,Int})
     push!(out, b.foot())
     push!(out, b.hint(isempty(v.status) ? v.hint : v.status))
     (centred(out, w, h), v.focused && k > 0 ? centredat(out, k, ccol, b, w, h) : nothing)
+end
+
+"""The words of each line to mark, less the one the cursor is in or at the
+end of: a word being typed is not finished, and marking every word until it
+is would be a mark that means nothing."""
+function spelling(v::TextArea)
+    b = v.buf
+    marks = misspelt(b.lines, v.words)
+    here = marks[b.row]
+    filter!(r -> !(first(r) <= b.col <= last(r) + 1), here)
+    marks
 end
 
 """

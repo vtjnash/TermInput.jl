@@ -128,9 +128,9 @@ boxstyle(name::Symbol) = get(BOXES, name, BOXES.ROUNDED)
 boxstyle(name::AbstractString) = boxstyle(Symbol(uppercase(name)))
 
 """
-    CHROME[] = (strong = ..., quiet = ..., focus = ..., box = ...)
+    CHROME[] = (strong = ..., quiet = ..., focus = ..., misspelt = ..., box = ...)
 
-How the chrome of a widget is drawn, for a host to set: three kinds of
+How the chrome of a widget is drawn, for a host to set: four kinds of
 emphasis, each a StyledStrings `Face`, and the box.
 
 They are a `Ref` because a host that has its own colours - a dashboard with a
@@ -140,11 +140,14 @@ through every widget it draws.
   * `strong` a title, and a border that has the keyboard
   * `quiet`  a border that does not, and the note and hint lines around it
   * `focus`  the option under the cursor in a `Choice`
+  * `misspelt` a word a `TextArea` does not know, where it is given words
+             to know - see [`misspelt`](@ref)
   * `box`    the [`Box`](@ref) the border is drawn with, one of [`BOXES`](@ref)
 
-The defaults are bold, light (which a terminal draws as dim), reverse video
+The defaults are bold, light (which a terminal draws as dim), reverse video,
+a curly underline (a plain one where the terminal does not say it has curls)
 and `ROUNDED`. Nothing ends them: a face ends only what it began. A host that
-sets the three to `Face()` gets chrome with no escapes in it at all, which is
+sets the four to `Face()` gets chrome with no escapes in it at all, which is
 what a program drawing plain text wants and what a pipe wants.
 
 Not in here: the block that marks where a cursor without the keys is - see
@@ -153,7 +156,8 @@ thing saying where typing will go, and a host that turned its colours off would
 otherwise lose it.
 """
 const CHROME = Ref((strong = Face(weight = :bold), quiet = Face(weight = :light),
-                    focus = Face(inverse = true), box = BOXES.ROUNDED))
+                    focus = Face(inverse = true),
+                    misspelt = Face(underline = (nothing, :curly)), box = BOXES.ROUNDED))
 
 """
     DIALOG_WIDTH

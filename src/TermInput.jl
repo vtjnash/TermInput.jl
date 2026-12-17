@@ -60,6 +60,8 @@ embeds one.
                    `input_waiting`, when not to write one
   * `scroll.jl`    `listwindow` and `listmove`: a cursor in a list taller
                    than its box, and the box scrolled to keep it
+  * `spell.jl`     `misspelt`: the words of some lines no set of words has,
+                   which a `TextArea` given sets marks
   * `textarea.jl`  `TextArea`, the multi-line composer
   * `lineinput.jl` `LineInput`, one line in a box
   * `choice.jl`    `Choice`, one of a list narrowed by typing, and `Confirm`,
@@ -115,7 +117,7 @@ export C_A, C_B, C_D, C_E, C_F, C_G, C_K, C_N, C_O, C_P, C_R, C_S, C_T, C_U,
 @static if VERSION >= v"1.11.0-DEV.469"
     eval(Meta.parse("""public render, caret, field, handle!, text, paste!, click!, column,
         query, query!, selected, select!, chosen, matches, unspaced, doubled, DOUBLECLICK, WHEEL_ROWS,
-        ACTIONS, oneline, notetext, drawfield, drawcursor, writerow, pinned, bufferrows, settext!,
+        ACTIONS, oneline, notetext, drawfield, drawcursor, writerow, pinned, bufferrows, bufferspans, settext!,
         curline, move!,
         newline!, insertblock!, backspace!, deletechar!, killline!,
         killtostart!, deleteword!, killwordforward!, kill!, yank!, transpose!,
@@ -125,7 +127,7 @@ export C_A, C_B, C_D, C_E, C_F, C_G, C_K, C_N, C_O, C_P, C_R, C_S, C_T, C_U,
         BG_QUERY, SCHEME_REPORT, BG_REPORT, FOCUS_REPORT, FENCE_QUERY, FENCE_REPORT, FENCE_PATIENCE, fence_in,
         HeldTerminal,
         Row, row, rowhead, rowtail, rowlines, rowwraplines, rowrstrip, rowvpad, overlaid,
-        linked, verbatim, wrapspans, tablerows"""))
+        linked, verbatim, wrapspans, tablerows, misspelt"""))
 end
 
 include("rows.jl")
@@ -141,6 +143,7 @@ include("fence.jl")
 include("reader.jl")
 include("frame.jl")
 include("scroll.jl")
+include("spell.jl")
 include("textarea.jl")
 include("lineinput.jl")
 include("choice.jl")

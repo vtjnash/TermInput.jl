@@ -544,12 +544,23 @@ after it, which does not exist yet. Every editor makes one, and so does this.
 The rows are what is drawn, so a control character in them is its picture
 (see `shown`).
 """
-function bufferrows(b::TextBuffer, w::Int)
+bufferrows(b::TextBuffer, w::Int) = Base.front(bufferspans(b, w))
+
+"""
+    bufferspans(b, w) -> (rows, crow, ccol, starts)
+
+[`bufferrows`](@ref), and where each row starts in the text: `(line,
+character)`, the line of `b` it is a piece of and the character of that line
+it begins with - what a host marking ranges of a line needs to find them in
+the rows. The row the cursor makes after a full line starts past its end.
+"""
+function bufferspans(b::TextBuffer, w::Int)
     # A width of zero is a box with no room in it, which a host can ask for on
     # its way through a resize. One column is a legal answer; a modulo by zero
     # is not.
     w = max(1, w)
     rows, crow, ccol = String[], 1, 1
+    starts = Tuple{Int,Int}[]
     for (i, l) in enumerate(b.lines)
         cs = chunks(l, w)
         if i == b.row
@@ -565,9 +576,14 @@ function bufferrows(b::TextBuffer, w::Int)
             end
             crow = length(rows) + j
         end
+        at = 1
+        for c in cs
+            push!(starts, (i, at))
+            at += length(c)
+        end
         append!(rows, cs)
     end
-    (rows, crow, ccol)
+    (rows, crow, ccol, starts)
 end
 
 # Alt or Ctrl held on `key`, whatever else is held with them: the word, on an
