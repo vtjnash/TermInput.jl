@@ -60,8 +60,9 @@ embeds one.
                    `input_waiting`, when not to write one
   * `scroll.jl`    `listwindow` and `listmove`: a cursor in a list taller
                    than its box, and the box scrolled to keep it
-  * `spell.jl`     `misspelt`: the words of some lines no set of words has,
-                   which a `TextArea` given sets marks
+  * `spell.jl`     `prose` and `misspelt`: the words of markdown that are
+                   prose, and those no set of words has, which a `TextArea`
+                   given sets marks
   * `textarea.jl`  `TextArea`, the multi-line composer
   * `lineinput.jl` `LineInput`, one line in a box
   * `choice.jl`    `Choice`, one of a list narrowed by typing, and `Confirm`,
@@ -127,7 +128,7 @@ export C_A, C_B, C_D, C_E, C_F, C_G, C_K, C_N, C_O, C_P, C_R, C_S, C_T, C_U,
         BG_QUERY, SCHEME_REPORT, BG_REPORT, FOCUS_REPORT, FENCE_QUERY, FENCE_REPORT, FENCE_PATIENCE, fence_in,
         HeldTerminal,
         Row, row, rowhead, rowtail, rowlines, rowwraplines, rowrstrip, rowvpad, overlaid,
-        linked, verbatim, wrapspans, tablerows, misspelt"""))
+        linked, verbatim, wrapspans, tablerows, misspelt, prose"""))
 end
 
 include("rows.jl")

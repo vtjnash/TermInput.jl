@@ -71,6 +71,8 @@ mutable struct TextArea
     focused::Bool            # does it have the keyboard? see `render`
     filename::String         # what the file `\$EDITOR` is handed is called
     words::Vector{Set{String}}  # what is spelt right; none marks nothing
+    prosekey::String         # the text `prose` was read from, and what it found
+    prose::Vector{Vector{UnitRange{Int}}}
 end
 
 """
@@ -111,8 +113,8 @@ title.
   * `words`    the words it knows, as sets - a dictionary, the names of
                the people being written to, a user's own - and a word none of
                them has is marked where it is written; see [`misspelt`](@ref).
-               None, the default, marks nothing. Kept as given, so a set the
-               host fills later is read at the next frame
+               None, the default, marks nothing and parses nothing. Kept as
+               given, so a set the host fills later is read at the next frame
 
 How the terminal is handed back while `\$EDITOR` runs is not the widget's: it is
 given with the key, to [`handle!`](@ref).
@@ -122,7 +124,7 @@ TextArea(title, note = ""; initial::AbstractString = "",
          focused::Bool = true, filename::AbstractString = "message",
          words::Vector{Set{String}} = Set{String}[]) =
     TextArea(row(title), notetext(note), TextBuffer(initial), 1, "", String(hint),
-             maxwidth, focused, String(filename), words)
+             maxwidth, focused, String(filename), words, "", [UnitRange{Int}[]])
 
 text(v::TextArea) = text(v.buf)
 
@@ -210,7 +212,12 @@ end of: a word being typed is not finished, and marking every word until it
 is would be a mark that means nothing."""
 function spelling(v::TextArea)
     b = v.buf
-    marks = misspelt(b.lines, v.words)
+    isempty(v.words) && return Vector{UnitRange{Int}}[UnitRange{Int}[] for _ in b.lines]
+    # The parse is kept until the text changes: a frame is drawn for a key
+    # that only moves the cursor, and for the pulse.
+    t = text(b)
+    t == v.prosekey || (v.prose = prose(b.lines); v.prosekey = t)
+    marks = unknown(b.lines, v.prose, v.words)
     here = marks[b.row]
     filter!(r -> !(first(r) <= b.col <= last(r) + 1), here)
     marks

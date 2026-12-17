@@ -874,18 +874,32 @@ end
     # A login is one word, hyphen and all; an address is not a login.
     @test one("@vtjnash and @julia-bot and @nobody") == ["and", "and", "@nobody"]
     @test one("me@example.com") == []
-    # Not prose: code spans, urls, paths, shortcodes, names with digits or
-    # underscores, and a letter alone.
+    # Not prose: code spans, urls, autolinks, paths, shortcodes, names with
+    # digits or underscores, and a letter alone.
     @test one("`qqq` ``a ` b`` https://x.io/zzz <https://y.io> src/qq.jl e.g :shipit: x86 qq_rr q") == []
     # An unclosed backtick is a backtick.
     @test one("`teh") == ["teh"]
+    # In order: the word in a span is passed over as the span, and the same
+    # word after it in a sentence is the one marked.
+    @test only(misspelt(["`teh` and teh"], W)) == [7:9, 11:13]
+    @test one("[teh](https://teh.io/teh) mat") == ["teh"]
+    @test only(misspelt(["[cat](https://teh.io/teh) teh"], W)) == [27:29]
+    # A tag is not prose and what is between tags is; emphasis is still words,
+    # and a name joined by `_` is not, even where the parser read emphasis.
+    @test one("<b>teh</b> <span title=\"qqq\">mat</span>") == ["teh"]
+    @test one("_teh_ **teh** parse_args foo_bar_baz") == ["teh", "teh"]
     # Character indices, past a wide character and an accent.
     @test only(misspelt(["日本 éé teh"], W)) == [1:2, 4:5, 7:9]
-    # Code blocks: fenced, to a fence as long, and indented after a blank line.
-    ls = ["teh", "```julia", "teh", "``", "teh", "````", "teh", "", "    teh", "    teh", "teh"]
+    # Code blocks: fenced, straight after a paragraph's line too, and closed
+    # by a fence at least as long, as GitHub has it; and indented after a
+    # blank line, which is a paragraph's continuation without one.
+    ls = ["teh", "```julia", "teh", "``", "teh", "````", "teh", "", "    teh", "    teh", "", "teh"]
     @test [isempty(m) for m in misspelt(ls, W)] ==
-          [false, true, true, true, true, true, false, true, true, true, false]
+          [false, true, true, true, true, true, false, true, true, true, true, false]
     @test [isempty(m) for m in misspelt(["cat", "    teh"], W)] == [true, false]
+    # A list, a quote, a table, a heading: all prose.
+    @test [length(m) for m in misspelt(["# teh", "- teh", "> teh", "", "| teh | cat |", "|-|-|", "| mat | teh |"], W)] ==
+          [1, 1, 1, 0, 1, 0, 1]
     # Nothing to know words by marks nothing.
     @test misspelt(["teh"], Set{String}[]) == [UnitRange{Int}[]]
 
